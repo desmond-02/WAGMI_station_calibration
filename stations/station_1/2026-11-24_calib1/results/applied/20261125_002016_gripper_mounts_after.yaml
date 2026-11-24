@@ -1,0 +1,27 @@
+# Per-side gripper mounts on this station (WAGMI bringup reads this).
+# 2026-11-25T00:20:16+08:00: from 2026-11-24_calib1 (WAGMI_station_calibration)
+mounts:
+  left:
+    T_controller_gripper_base:
+      rpy_radians:
+      - -2.911958
+      - 0.537495
+      - -0.977739
+      xyz:
+      - 0.05047
+      - -0.047814
+      - -0.003269
+    gripper_base_source: fingers + jaw-tip pivot, mcap_dataset/desmond_charuchorboard_calibration_episode/Nov_18_station_1/results/wrist_mount_left.json
+    solved_at: '2026-11-25T00:00:49+08:00'
+  right:
+    T_controller_gripper_base:
+      rpy_radians:
+      - 2.788765
+      - 0.4415
+      - -2.434484
+      xyz:
+      - -0.05131
+      - -0.04319
+      - 0.001877
+    gripper_base_source: fingers + jaw-tip pivot, mcap_dataset/desmond_charuchorboard_calibration_episode/Nov_18_station_1/results/wrist_mount_right.json
+    solved_at: '2026-11-25T00:00:49+08:00'

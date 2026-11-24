@@ -354,12 +354,21 @@ def merged_text(current_text, new_entries, note):
 
 
 def merged_gripper_text(current_text, own, note):
-    """gripper_mounts.yaml with T_controller_gripper_base set for the sides this calibration gives
-    and REMOVED for the others (their wrist entries were split against the WAGMI default).
-    Everything else in the file (T_hand_root_controller, ...) is kept."""
+    """~/.wagmi/gripper_mounts.yaml with T_controller_gripper_base set for the sides this calibration
+    gives and REMOVED for the others (their wrist entries were split against the WAGMI default).
+    Everything else (T_hand_root_controller, ...) is kept.
+
+    The section WAGMI reads is `mounts:` (eastworlds_core.station.config.load_mounts); anything
+    under another top-level key is invisible to it. An earlier version of this tool wrote
+    `gripper_mounts:` -- merged in here and dropped, so a re-apply repairs such a file."""
     cur = yaml.safe_load(current_text) if current_text.strip() else None
-    cur = cur if isinstance(cur, dict) and isinstance(cur.get("gripper_mounts"), dict) else {"gripper_mounts": {}}
-    gm = cur["gripper_mounts"]
+    cur = cur if isinstance(cur, dict) else {}
+    gm = dict(cur.get("mounts") or {}) if isinstance(cur.get("mounts"), dict) else {}
+    legacy = cur.pop("gripper_mounts", None)
+    if isinstance(legacy, dict):
+        for side, e in legacy.items():
+            if isinstance(e, dict):
+                gm.setdefault(side, {}).update({k: v for k, v in e.items() if k not in gm.get(side, {})})
     for side in SIDES:
         e = gm.get(side) if isinstance(gm.get(side), dict) else {}
         for k in ("T_controller_gripper_base", "gripper_base_source", "solved_at"):
@@ -370,8 +379,9 @@ def merged_gripper_text(current_text, own, note):
             gm[side] = e
         else:
             gm.pop(side, None)
-    header = "".join(l for l in current_text.split("gripper_mounts:")[0].splitlines(True) if l.startswith("#")) \
-        if current_text.strip() else "# Per-side gripper mounts on this station (WAGMI bringup reads this).\n"
+    cur["mounts"] = gm
+    header = "".join(l for l in current_text.splitlines(True) if l.startswith("#") and "WAGMI_station_calibration" not in l) \
+        if current_text.strip() else "# Per-side gripper mounts on this station (WAGMI bringup reads the mounts: section).\n"
     return header + note + yaml.safe_dump(cur, sort_keys=True), bool(gm)
 
 
@@ -419,7 +429,8 @@ def cmd_apply(a):
     current = st.read_extrinsics()
     cur_entries = (yaml.safe_load(current) or {}).get("camera_extrinsics", {}) if current.strip() else {}
     cur_gm_text = st.read_file(GRIPPER_MOUNTS)
-    cur_gm = ((yaml.safe_load(cur_gm_text) or {}).get("gripper_mounts") or {}) if cur_gm_text.strip() else {}
+    _g = (yaml.safe_load(cur_gm_text) or {}) if cur_gm_text.strip() else {}
+    cur_gm = {**(_g.get("gripper_mounts") or {}), **(_g.get("mounts") or {})} if isinstance(_g, dict) else {}
     print("change:")
     for port, e in sorted(new.items()):
         Tn = from_xyz_quat(e["T_body_cam"]["xyz"], e["T_body_cam"]["quat_xyzw"])

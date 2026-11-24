@@ -1,0 +1,44 @@
+{
+ "rows": [
+  [
+   "one parent per frame",
+   true,
+   "none"
+  ],
+  [
+   "left controller -> camera vs hand-eye",
+   false,
+   "7.83 mm / 1.03 deg"
+  ],
+  [
+   "left controller -> gripper_base vs solved",
+   false,
+   "7.56 mm / 1.03 deg"
+  ],
+  [
+   "right controller -> camera vs hand-eye",
+   false,
+   "20.83 mm / 9.44 deg"
+  ],
+  [
+   "right controller -> gripper_base vs solved",
+   false,
+   "17.49 mm / 9.44 deg"
+  ],
+  [
+   "center tracker_hmd -> camera vs solved",
+   true,
+   "0.00 mm / 0.00 deg"
+  ]
+ ],
+ "build": {
+  "build": "v2026.11.24-3",
+  "git": "faf3fbc13cdd6131886ce285374f8358d83d4813",
+  "channel": "canary",
+  "applied": "2026-11-25T00:17:53+08:00",
+  "image": "eastworlds-registry.tencentcloudcr.com/data-collection/wagmi@sha256:5ccc0f787ed24b9f4c0416fd009729f07b8f0995f1cf6e1f776fd9aef236d7ba",
+  "To make this build the fleet default, run on the release machine": "",
+  "build_time=2026-11-24T16": "08:36Z"
+ },
+ "backups": []
+}
