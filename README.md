@@ -1,0 +1,80 @@
+# WAGMI station camera extrinsics
+
+Measures where each camera sits, per station, and puts it on the station:
+
+| camera | measured as | method |
+|---|---|---|
+| left / right wrist | controller -> wrist camera, by hand-eye against a fixed ChArUco board | `hand_eye` |
+| center (head) | tracker_hmd -> center camera, through a wrist camera seeing the same board at the same moment | `hand_eye` (label) |
+
+The lens (intrinsics) is **not** done here: save it on the station with the lens page
+(`eastworlds/wholebody_calibration`) **before** recording. `solve` refuses recordings made with the
+fleet-default lens, because every extrinsic depends on the lens.
+
+Station 2 (2026-11-24) is the reference: `stations/station_2/2026-11-24_calib1` reproduces the values
+applied that day (wrist 0.0 mm / 0.00 deg; center within 1 mm, which also averaged a Nov 23 take).
+
+## Per station
+
+1. **Lens**: lens page on the station, Save (writes `~/.wagmi/camera_intrinsics.yaml`), restart WAGMI.
+2. **Record the hand-eye episode** (4-5 min). ChArUco board flat and fixed on the table. Move the
+   LEFT gripper around it so its wrist camera sees the board from many angles, tilts and distances,
+   and **hold still for about a second** every time (only still moments are used). Then the RIGHT gripper.
+3. **Record the center + wrist episode** (5 min). Board fixed. Keep the board in the head camera's view
+   while one wrist camera also sees it; move that wrist to different angles, holding still each time.
+   Left, then right.
+4. Copy both `ep_...` folders from the station to this PC:
+   ```
+   python calib.py new stations/station_N --name calib1      # creates stations/station_N/<date>_calib1/episodes/...
+   ```
+   hand-eye episode -> `episodes/handeye/`, center + wrist episode -> `episodes/center_wrist/`.
+5. **Solve** (about 4-5 min): `python calib.py solve stations/station_N/<date>_calib1`
+   - `results/report.md`: numbers and quality
+   - `results/preview_wrist.jpg`, `preview_center.jpg`: as recorded vs NEW, on your own recordings,
+     before anything is applied. Wrist: green fingers should sit on the real fingers. Center: orange
+     gripper model on the real grippers.
+6. **Apply** (about 1-2 min): `python calib.py apply stations/station_N/<date>_calib1 --dry-run`, then without
+   `--dry-run`. It checks the station first (station id, WAGMI build can take wrist mounts, its gripper
+   default is the one the entries were split against, camera ports unchanged, not recording), shows the
+   change, asks, backs up `~/.wagmi/camera_extrinsics.yaml` on the station, writes, restarts WAGMI and
+   verifies the live tree (one parent per frame; cameras exactly where solved).
+7. **Test episode**: record ~30 s with both grippers in the middle of the head camera's view, opening
+   and closing the jaws. Copy it to `episodes/test/`, then `python calib.py check stations/station_N/<date>_calib1`
+   (seconds): `results/check.md` + `confirm_wrist.jpg`, `confirm_center.jpg`.
+
+First time for a station: `python calib.py init stations/station_N --host <tailscale ip>` writes
+`station.yaml` (station id, camera USB ports, WAGMI build) from the station itself.
+
+## Layout
+
+```
+calib.py                 the one command (init / new / solve / apply / check)
+tools/                   board, bag (reading episodes), geometry, handeye, center, entries,
+                         station (ssh), check, overlay; meshes/ = gripper finger STLs from WAGMI
+stations/station_N/
+  station.yaml           station facts (from init)
+  applied.log            every apply: when, which calibration, which station backup, live check
+  <date>_calibK/         one folder per calibration; a second calibration gets a new folder
+    episodes/            handeye/, center_wrist/, test/   (not in git)
+    work/                cached board detections           (not in git; safe to delete)
+    results/             report.md, camera_extrinsics.yaml, handeye_*.json, center.json, solve.json,
+                         preview_*.jpg, check.md, confirm_*.jpg, applied/ (station file before/after)
+```
+
+## Things to know
+
+- **The wrist entries depend on WAGMI's gripper default.** The board measures controller -> camera;
+  the station file stores gripper_base -> camera, split against the controller -> gripper_base
+  default of the WAGMI build (station 2's measured gripper since 5c282a9). `solve` reads that default
+  from the station's running build and records it; `apply` refuses a station whose default differs.
+  If the fleet default ever changes again, solve again (no new recording needed) and apply.
+- **Wrist preview shows the gripper clamp.** If the green fingers are clearly off the real fingers, that
+  station's gripper sits on its controller differently from station 2's (seen on station 1's right
+  gripper, ~2.5 cm at the jaw tip). The camera is still right; the gripper drawing is not. Fixing that
+  needs a per-station gripper_base, which WAGMI does not take yet.
+- **OpenCV is pinned to 5.1.0.95** (requirements.txt): 4.8 misplaces ChArUco corners on the small
+  head-camera board (2.7 px vs 0.55 px on station 2). Use the venv:
+  `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`, then `.venv/bin/python calib.py ...`.
+- **Needs WAGMI 9da0bf4 or later on the station** (wrist mounts go into the URDF). On older builds a
+  wrist entry would give the camera two parents; `apply` refuses.
+- The center label is `hand_eye` by decision (2026-11-24); the number comes from the center + wrist chain.

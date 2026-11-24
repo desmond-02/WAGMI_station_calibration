@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""WAGMI station camera extrinsics: wrist cameras (hand-eye) and center camera (through a wrist camera).
+
+  calib.py init   stations/station_N --host <tailscale ip>     station.yaml from the station itself
+  calib.py new    stations/station_N [--name calib1]           a dated calibration folder to copy episodes into
+  calib.py solve  stations/station_N/<calibration>             episodes -> results/ + report.md + preview sheets
+  calib.py apply  stations/station_N/<calibration> [--dry-run] [--yes]
+                                                               backup, write, restart, verify the live tree
+  calib.py check  stations/station_N/<calibration>             test episode -> check.md + confirm sheets
+
+Lens (intrinsics) is NOT done here: save it on the station with the lens page first
+(eastworlds/wholebody_calibration). solve refuses recordings made with the fleet-default lens.
+See README.md for how to record.
+"""
+import argparse
+import datetime
+import glob
+import json
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tools import bag, center, check, entries, handeye, overlay  # noqa: E402
+from tools.geometry import diff, fmt_diff, from_xyz_quat, inv, report  # noqa: E402
+from tools.station import Station  # noqa: E402
+
+LOCAL_WAGMI_XACRO = "/home/robo/CodeSpace/eastworlds/WAGMI/src/tracker_device_description/urdf/tracker_hand.urdf.xacro"
+SIDES = ("left", "right")
+
+
+# ── folders ──────────────────────────────────────────────────────────────────
+
+def station_dir_of(calib_dir):
+    return os.path.dirname(os.path.abspath(calib_dir.rstrip("/")))
+
+
+def load_station(station_dir):
+    p = os.path.join(station_dir, "station.yaml")
+    if not os.path.exists(p):
+        raise SystemExit(f"{p} missing: run  calib.py init {station_dir} --host <ip>")
+    return yaml.safe_load(open(p))
+
+
+def one_episode(calib_dir, kind, required=True):
+    eps = sorted(d for d in glob.glob(os.path.join(calib_dir, "episodes", kind, "ep_*")) if os.path.isdir(d))
+    if not eps:
+        if required:
+            raise SystemExit(f"no episode in {calib_dir}/episodes/{kind}/ (copy the ep_... folder there)")
+        return None
+    if len(eps) > 1:
+        print(f"  note: {len(eps)} episodes in episodes/{kind}/, using the newest: {os.path.basename(eps[-1])}")
+    return eps[-1]
+
+
+def dump_json(path, obj):
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=1)
+
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+# ── init / new ───────────────────────────────────────────────────────────────
+
+def cmd_init(a):
+    st = Station(a.host, a.user)
+    sid = st.station_id()
+    roles = st.camera_roles()
+    ver = st.version()
+    host_name = st.run("hostname").strip()
+    os.makedirs(a.station_dir, exist_ok=True)
+    doc = {"station": sid, "host": a.host, "user": a.user, "hostname": host_name,
+           "camera_ports": roles, "wagmi_at_init": {"build": ver.get("build"), "git": ver.get("git"),
+                                                   "channel": ver.get("channel")},
+           "written": now_iso()}
+    with open(os.path.join(a.station_dir, "station.yaml"), "w") as f:
+        f.write("# Station facts (from the station over ssh). Camera ports: the USB port owns the role.\n")
+        yaml.safe_dump(doc, f, sort_keys=False)
+    print(yaml.safe_dump(doc, sort_keys=False))
+
+
+def cmd_new(a):
+    name = f"{datetime.date.today().isoformat()}_{a.name}"
+    d = os.path.join(a.station_dir, name)
+    for k in ("handeye", "center_wrist", "test"):
+        os.makedirs(os.path.join(d, "episodes", k), exist_ok=True)
+    print(f"created {d}\n  copy the hand-eye episode into      {d}/episodes/handeye/\n"
+          f"  copy the center+wrist episode into  {d}/episodes/center_wrist/\n"
+          f"  (after apply) the test episode into {d}/episodes/test/")
+
+
+# ── solve ────────────────────────────────────────────────────────────────────
+
+def _detect_job(args):
+    ep, cam, out, stride = args
+    return bag.detect(ep, cam, out, stride)
+
+
+def gripper_defaults(station_cfg, use_local):
+    """The controller -> gripper_base (and camera) defaults of the WAGMI build the station runs."""
+    if not use_local:
+        try:
+            st = Station(station_cfg["host"], station_cfg.get("user", "robo"))
+            ver = st.version()
+            return entries.xacro_defaults(st.build_xacro()), f"station build {ver.get('build')} (git {ver.get('git', '')[:7]})"
+        except (SystemExit, Exception) as e:  # noqa: BLE001 - fall back loudly
+            print(f"  WARNING: could not read the station's build ({e}); using the local WAGMI checkout")
+    return entries.xacro_defaults(open(LOCAL_WAGMI_XACRO).read()), f"local checkout {LOCAL_WAGMI_XACRO}"
+
+
+def cmd_solve(a):
+    calib = os.path.abspath(a.calib_dir)
+    cfg = load_station(station_dir_of(calib))
+    ports = cfg["camera_ports"]
+    he_ep = one_episode(calib, "handeye")
+    cw_ep = one_episode(calib, "center_wrist")
+    work, res = os.path.join(calib, "work"), os.path.join(calib, "results")
+    os.makedirs(work, exist_ok=True)
+    os.makedirs(res, exist_ok=True)
+
+    print("episodes:")
+    infos = {"handeye": bag.episode_info(he_ep), "center_wrist": bag.episode_info(cw_ep)}
+    for k, i in infos.items():
+        print(f"  {k:13s} {i['episode']}  build {str(i.get('code_revision'))[:7]}  grippers {i['grippers']}  {i.get('duration_s')} s")
+    # Lens: every camera used must carry its own lens, not the fleet default.
+    lenses = {}
+    for kind, ep, cams in (("handeye", he_ep, SIDES), ("center_wrist", cw_ep, ("center",) + SIDES)):
+        for cam in cams:
+            K, D, src = bag.lens(ep, cam)
+            if bag.is_fleet_default_lens(K):
+                raise SystemExit(f"{kind}: the {cam} camera was recorded with the FLEET-DEFAULT lens. Save this "
+                                 "station's lens with the lens page first, restart WAGMI, then record again.")
+            lenses[f"{kind}/{cam}"] = {"fx": float(K[0, 0]), "fy": float(K[1, 1]), "cx": float(K[0, 2]),
+                                       "cy": float(K[1, 2]), "D": [float(v) for v in D], "from": src}
+    for cam in SIDES:
+        a_, b_ = lenses[f"handeye/{cam}"], lenses[f"center_wrist/{cam}"]
+        if abs(a_["fx"] - b_["fx"]) > 0.01 or abs(a_["cx"] - b_["cx"]) > 0.01:
+            print(f"  WARNING: {cam} lens differs between the two episodes (fx {a_['fx']:.2f} vs {b_['fx']:.2f})")
+
+    defaults, defaults_src = gripper_defaults(cfg, a.local_wagmi)
+    print(f"gripper_base default from {defaults_src}")
+
+    print("detecting the board (cached in work/):")
+    # Every 4th frame is plenty for hand-eye. The center solve pairs center and wrist frames within
+    # 20 ms, and the two cameras are not in step: checking every 2nd wrist frame guarantees a partner
+    # within 10 ms for every center frame instead of leaving it to the luck of the phase.
+    jobs = [(he_ep, s, os.path.join(work, f"det_handeye_{s}_s4.npz"), 4) for s in SIDES] + \
+           [(cw_ep, "center", os.path.join(work, "det_center_wrist_center_s4.npz"), 4)] + \
+           [(cw_ep, s, os.path.join(work, f"det_center_wrist_{s}_s2.npz"), 2) for s in SIDES]
+    with ProcessPoolExecutor(max_workers=min(5, os.cpu_count() or 1)) as ex:
+        list(ex.map(_detect_job, jobs))
+
+    he_poses, he_static, _ = bag.tracking(he_ep)
+    cw_poses, cw_static, _ = bag.tracking(cw_ep)
+    he, X = {}, {}
+    for s in SIDES:
+        det = bag.load_detections(os.path.join(work, f"det_handeye_{s}_s4.npz"))
+        recorded = bag.static_chain(he_static, f"{s}_camera_optical_frame", f"tracker_{s}_controller")
+        he[s] = handeye.solve(det, he_poses[s], recorded)
+        if "error" in he[s]:
+            raise SystemExit(f"{s} hand-eye: {he[s]['error']}")
+        X[s] = np.array(he[s]["X"])
+        dump_json(os.path.join(res, f"handeye_{s}.json"), he[s])
+        print(f"  {s} hand-eye: {he[s]['views_used']} views, controller -> camera {report(X[s])}")
+
+    det_c = bag.load_detections(os.path.join(work, "det_center_wrist_center_s4.npz"))
+    det_w = {s: bag.load_detections(os.path.join(work, f"det_center_wrist_{s}_s2.npz")) for s in SIDES}
+    rec_center = bag.static_chain(cw_static, "center_camera_optical_frame", "tracker_hmd")
+    ce = center.solve(det_c, det_w, cw_poses, {s: X[s] for s in SIDES}, rec_center)
+    if "error" in ce:
+        raise SystemExit(f"center: {ce['error']}")
+    dump_json(os.path.join(res, "center.json"), ce)
+    Tc = np.array(ce["T"])
+    for s, v in ce["sides"].items():
+        if v.get("T"):
+            print(f"  center via {s}: {v['poses_used']} poses, {report(np.array(v['T']))}")
+    print(f"  center (both): {report(Tc)}")
+
+    solved_at = now_iso()
+    gb = {s: entries.gripper_base_T(defaults, s) for s in SIDES}
+    T_gb_opt = {s: inv(gb[s]) @ X[s] for s in SIDES}
+    grippers = infos["handeye"]["grippers"]
+    ent = {ports[s]: entries.wrist_entry(s, T_gb_opt[s], he[s], infos["handeye"]["episode"], solved_at, grippers)
+           for s in SIDES}
+    ent[ports["center"]] = entries.center_entry(Tc, ce, infos["center_wrist"]["episode"], solved_at)
+    gb_used = {s: {"gripper_xyz": defaults[s]["gripper_xyz"], "gripper_rpy": defaults[s]["gripper_rpy"]} for s in SIDES}
+    with open(os.path.join(res, "camera_extrinsics.yaml"), "w") as f:
+        f.write(f"# Station {cfg['station']} camera extrinsics, solved {solved_at} by WAGMI_station_calibration.\n"
+                f"# Wrist entries are split against the gripper_base default of {defaults_src}:\n"
+                f"#   {json.dumps(gb_used)}\n# valid only on a WAGMI build with that default.\n")
+        yaml.safe_dump({"camera_extrinsics": ent}, f, sort_keys=True)
+    summary = {"station": cfg["station"], "solved_at": solved_at, "episodes": infos, "lenses": lenses,
+               "camera_ports": ports, "gripper_base_used": gb_used, "gripper_base_source": defaults_src,
+               "X_controller_optical": {s: X[s].tolist() for s in SIDES}, "center_T": Tc.tolist(),
+               "T_gripper_base_optical": {s: T_gb_opt[s].tolist() for s in SIDES}}
+    dump_json(os.path.join(res, "solve.json"), summary)
+
+    if not a.no_preview:
+        print("preview sheets:")
+        new_mounts = {s: T_gb_opt[s] for s in SIDES}
+        overlay.wrist_sheet(he_ep, os.path.join(res, "preview_wrist.jpg"),
+                            [("as recorded", {}), ("NEW (this solve)", new_mounts)], title="preview: before applying")
+        overrides = {}
+        for s in SIDES:
+            overrides[f"{s}_gripper_base_joint"] = gb[s]
+            xyz, rpy = entries.camera_joint(T_gb_opt[s])
+            overrides[f"{s}_camera_joint"] = overlay.joint_override((xyz, rpy))
+        times = sorted(t for v in ce["sides"].values() for t in v.get("times", []))
+        pick = [times[int(i)] for i in np.linspace(0, len(times) - 1, min(6, len(times)))] if times else None
+        overlay.center_sheet(cw_ep, os.path.join(res, "preview_center.jpg"),
+                             [("as recorded", {}, None), ("NEW (this solve)", overrides, Tc)], times=pick,
+                             title="preview: before applying")
+    write_report(res, cfg, summary, he, ce, he_static, cw_static)
+    print(f"\nresults in {res}/  (report.md, camera_extrinsics.yaml, preview_*.jpg)")
+
+
+def write_report(res, cfg, s, he, ce, he_static, cw_static):
+    L = [f"# Station {cfg['station']} camera extrinsics", "", f"Solved {s['solved_at']}.", "",
+         "## Episodes", "", "| | episode | WAGMI | grippers | length |", "|---|---|---|---|---|"]
+    for k, i in s["episodes"].items():
+        L.append(f"| {k} | {i['episode']} | {str(i.get('code_revision'))[:7]} | {', '.join(i['grippers'])} | {i.get('duration_s')} s |")
+    L += ["", "Lens per camera (as recorded):", ""]
+    for k, v in s["lenses"].items():
+        L.append(f"- {k}: fx {v['fx']:.2f} fy {v['fy']:.2f} cx {v['cx']:.2f} cy {v['cy']:.2f} ({v['from']})")
+    L += ["", f"Gripper_base default the wrist entries are split against: {s['gripper_base_source']}.", "",
+          "## Wrist cameras (hand-eye)", "",
+          "| | left | right |", "|---|---|---|"]
+
+    def row(name, f):
+        L.append(f"| {name} | {f(he['left'])} | {f(he['right'])} |")
+    row("still views used", lambda r: f"{r['views_used']} (of {r['still_views']} still frames)")
+    row("board reprojection median / max", lambda r: f"{r['reproj_median_px']:.2f} / {r['reproj_max_px']:.2f} px")
+    row("controller turned vs mean, median / max", lambda r: f"{r['controller_turn_vs_mean_deg']['median']:.0f} / {r['controller_turn_vs_mean_deg']['max']:.0f} deg")
+    row("5 methods vs PARK, worst", lambda r: "%.1f mm / %.2f deg" % (max(v["mm"] for v in r["methods_vs_park"].values()),
+                                                                     max(v["deg"] for v in r["methods_vs_park"].values())))
+    row("board stays put in the world (median / max)", lambda r: f"{r['board_scatter_park']['median_mm']:.1f} / {r['board_scatter_park']['max_mm']:.1f} mm")
+    row("... with the numbers the episode carried", lambda r: f"{r['board_scatter_recorded']['median_mm']:.1f} / {r['board_scatter_recorded']['max_mm']:.1f} mm")
+    row("leave-one-out shift, max", lambda r: f"{r['leave_one_out']['max_mm']:.1f} mm / {r['leave_one_out']['max_deg']:.2f} deg")
+    row("vs the numbers the episode carried", lambda r: f"{r['park_vs_recorded']['mm']:.1f} mm / {r['park_vs_recorded']['deg']:.2f} deg")
+    L += ["", "Controller -> camera optical (the measurement):", ""]
+    for side in SIDES:
+        L.append(f"- {side}: {report(np.array(s['X_controller_optical'][side]))}")
+    L += ["", "Gripper_base -> camera optical (what goes on the station):", ""]
+    for side in SIDES:
+        T = np.array(s["T_gripper_base_optical"][side])
+        xyz, rpy = entries.camera_joint(T)
+        L.append(f"- {side}: {report(T)}; URDF camera_joint xyz {np.round(xyz, 6).tolist()} rpy {np.round(rpy, 6).tolist()}")
+    L += ["", "## Center camera (center + wrist on one board)", "", "| | poses | tracker_hmd -> center | scatter median / max |", "|---|---|---|---|"]
+    for side, v in ce["sides"].items():
+        if v.get("T"):
+            L.append(f"| via {side} | {v['poses_used']} | {report(np.array(v['T']))} | {v['scatter']['median_mm']:.1f} / {v['scatter']['max_mm']:.1f} mm, {v['scatter']['median_deg']:.2f} deg |")
+    Tc = np.array(ce["T"])
+    L.append(f"| **both** | {ce['poses_used']} | **{report(Tc)}** | |")
+    sides = [np.array(v["T"]) for v in ce["sides"].values() if v.get("T")]
+    if len(sides) == 2:
+        L += ["", f"Left vs right estimate: {fmt_diff(sides[0], sides[1])}."]
+    L += [f"Vs the center numbers the episode carried: {fmt_diff(Tc, np.array(ce['recorded']))}.", "",
+          "## Sheets", "", "- preview_wrist.jpg: wrist cameras, as recorded vs NEW (fingers should sit on the real fingers)",
+          "- preview_center.jpg: head camera, as recorded vs NEW (gripper model on the real grippers)", "",
+          "Apply: `calib.py apply <this folder>` (add --dry-run first to see the change).", ""]
+    open(os.path.join(res, "report.md"), "w").write("\n".join(L))
+
+
+# ── apply ────────────────────────────────────────────────────────────────────
+
+def merged_text(current_text, new_entries, note):
+    cur = yaml.safe_load(current_text) if current_text.strip() else None
+    cur = cur if isinstance(cur, dict) and isinstance(cur.get("camera_extrinsics"), dict) else {"camera_extrinsics": {}}
+    header = current_text.split("camera_extrinsics:")[0] if current_text.strip() else \
+        "# body_frame -> camera_optical_frame per camera USB port. Valid only while the mounts stay rigid.\n"
+    header = "".join(l for l in header.splitlines(True) if l.startswith("#"))
+    cur["camera_extrinsics"].update(new_entries)
+    return header + note + yaml.safe_dump(cur, sort_keys=True), cur["camera_extrinsics"]
+
+
+def cmd_apply(a):
+    calib = os.path.abspath(a.calib_dir)
+    sdir = station_dir_of(calib)
+    cfg = load_station(sdir)
+    res = os.path.join(calib, "results")
+    s = json.load(open(os.path.join(res, "solve.json")))
+    new = yaml.safe_load(open(os.path.join(res, "camera_extrinsics.yaml")))["camera_extrinsics"]
+    st = Station(cfg["host"], cfg.get("user", "robo"))
+
+    print("checking the station:")
+    sid = st.station_id()
+    if str(int(sid)) != str(int(cfg["station"])):
+        raise SystemExit(f"station_id on {cfg['host']} is {sid}, this folder is station {cfg['station']}")
+    ver = st.version()
+    print(f"  station {sid}, WAGMI {ver.get('build')} (git {ver.get('git', '')[:7]}, {ver.get('channel')})")
+    if not st.supports_wrist_mounts():
+        raise SystemExit("this WAGMI build cannot take a measured wrist camera (needs 9da0bf4 or later): "
+                         "a wrist entry would give the camera two parents. Update the station first.")
+    live = entries.xacro_defaults(st.build_xacro())
+    for side in SIDES:
+        used = s["gripper_base_used"][side]
+        if not (np.allclose(live[side]["gripper_xyz"], used["gripper_xyz"], atol=1e-7) and
+                np.allclose(live[side]["gripper_rpy"], used["gripper_rpy"], atol=1e-7)):
+            raise SystemExit(f"the station build's {side} gripper_base default {live[side]['gripper_xyz']} / "
+                             f"{live[side]['gripper_rpy']} is not the one these entries were split against "
+                             f"{used}: run solve again against this build")
+    roles = st.camera_roles()
+    for port, e in new.items():
+        role = e["role_at_capture"]
+        if roles.get(role) != port:
+            raise SystemExit(f"{role} camera is on port {roles.get(role)} on the station, the entry is for {port}: "
+                             "a camera was moved or re-roled; record again")
+    print("  build, gripper default and camera ports match")
+
+    current = st.read_extrinsics()
+    cur_entries = (yaml.safe_load(current) or {}).get("camera_extrinsics", {}) if current.strip() else {}
+    print("change:")
+    for port, e in sorted(new.items()):
+        Tn = from_xyz_quat(e["T_body_cam"]["xyz"], e["T_body_cam"]["quat_xyzw"])
+        old = cur_entries.get(port)
+        if old:
+            To = from_xyz_quat(old["T_body_cam"]["xyz"], old["T_body_cam"]["quat_xyzw"])
+            print(f"  {e['role_at_capture']:6s} {port}: {fmt_diff(To, Tn)} from the current entry (method {old.get('method')} -> {e['method']})")
+        else:
+            print(f"  {e['role_at_capture']:6s} {port}: NEW entry (was the fleet default)")
+    kept = sorted(set(cur_entries) - set(new))
+    if kept:
+        print(f"  other entries kept as they are: {kept}")
+    if a.dry_run:
+        print("dry run: nothing written")
+        return
+    if st.recording_now():
+        raise SystemExit("the station wrote a recording in the last 2 minutes: wait until it is idle")
+    if not a.yes and input("write this to the station and restart WAGMI? [y/N] ").strip().lower() != "y":
+        print("not applied")
+        return
+    note = f"# {now_iso()}: center/left/right from {os.path.relpath(calib, sdir)} (WAGMI_station_calibration)\n"
+    text, _ = merged_text(current, new, note)
+    applied = os.path.join(res, "applied")
+    os.makedirs(applied, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    open(os.path.join(applied, f"{stamp}_before.yaml"), "w").write(current)
+    open(os.path.join(applied, f"{stamp}_after.yaml"), "w").write(text)
+    backup = st.write_extrinsics(text)
+    print(f"written (backup on the station: ~/.wagmi/{backup}); restarting WAGMI ...")
+    for line in st.restart_and_wait():
+        print("  " + line.split("] ", 1)[-1])
+    tf = st.live_tf()
+    rows = [("one parent per frame", not tf["double_parents"], str(tf["double_parents"] or "none"))]
+    for side in SIDES:
+        mm, deg = diff(np.array(tf[side]), np.array(s["X_controller_optical"][side]))
+        rows.append((f"{side} controller -> camera vs hand-eye", mm < 0.1 and deg < 0.05, f"{mm:.2f} mm / {deg:.2f} deg"))
+    mm, deg = diff(np.array(tf["center"]), np.array(s["center_T"]))
+    rows.append(("center tracker_hmd -> camera vs solved", mm < 0.1 and deg < 0.05, f"{mm:.2f} mm / {deg:.2f} deg"))
+    print("live check:")
+    for what, ok, detail in rows:
+        print(f"  {'OK      ' if ok else 'MISMATCH'} {what}: {detail}")
+    dump_json(os.path.join(applied, f"{stamp}_live_check.json"), {"rows": rows, "build": ver, "backup": backup})
+    with open(os.path.join(sdir, "applied.log"), "a") as f:
+        f.write(f"{now_iso()}  {os.path.basename(calib)}  WAGMI {ver.get('build')} ({ver.get('git', '')[:7]})  "
+                f"station backup ~/.wagmi/{backup}  live check {'OK' if all(r[1] for r in rows) else 'MISMATCH'}\n")
+    print("next: record a short test episode (grippers in the middle of the view, open/close the jaws), copy it "
+          f"into {calib}/episodes/test/ and run  calib.py check {a.calib_dir}")
+
+
+# ── check ────────────────────────────────────────────────────────────────────
+
+def cmd_check(a):
+    calib = os.path.abspath(a.calib_dir)
+    res = os.path.join(calib, "results")
+    s = json.load(open(os.path.join(res, "solve.json")))
+    ent = yaml.safe_load(open(os.path.join(res, "camera_extrinsics.yaml")))["camera_extrinsics"]
+    ep = a.episode or one_episode(calib, "test")
+    rows, info = check.run(ep, ent, s["X_controller_optical"], s["center_T"])
+    L = [f"# Check of {info['episode']}", "",
+         f"WAGMI {str(info.get('code_revision'))[:7]}, grippers {', '.join(info['grippers'])}, {info.get('duration_s')} s.", "",
+         "| check | result | detail |", "|---|---|---|"]
+    L += [f"| {w} | {r} | {d} |" for w, r, d in rows]
+    if info.get("qc_findings"):
+        L += ["", "QC findings:", ""] + [f"- {f}" for f in info["qc_findings"]]
+    L += ["", "Sheets: confirm_wrist.jpg, confirm_center.jpg (as recorded).", ""]
+    open(os.path.join(res, "check.md"), "w").write("\n".join(L))
+    for w, r, d in rows:
+        print(f"  {r:8s} {w}: {d}")
+    if not a.no_sheets:
+        overlay.wrist_sheet(ep, os.path.join(res, "confirm_wrist.jpg"), [("as recorded", {})], title="confirm: after applying")
+        overlay.center_sheet(ep, os.path.join(res, "confirm_center.jpg"), [("as recorded", {}, None)], title="confirm: after applying")
+    print(f"\n{res}/check.md, confirm_wrist.jpg, confirm_center.jpg")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    q = sub.add_parser("init")
+    q.add_argument("station_dir")
+    q.add_argument("--host", required=True)
+    q.add_argument("--user", default="robo")
+    q = sub.add_parser("new")
+    q.add_argument("station_dir")
+    q.add_argument("--name", default="calib1")
+    q = sub.add_parser("solve")
+    q.add_argument("calib_dir")
+    q.add_argument("--local-wagmi", action="store_true", help="take the gripper default from the local WAGMI checkout")
+    q.add_argument("--no-preview", action="store_true")
+    q = sub.add_parser("apply")
+    q.add_argument("calib_dir")
+    q.add_argument("--dry-run", action="store_true")
+    q.add_argument("--yes", action="store_true", help="do not ask before writing")
+    q = sub.add_parser("check")
+    q.add_argument("calib_dir")
+    q.add_argument("--episode")
+    q.add_argument("--no-sheets", action="store_true")
+    a = p.parse_args()
+    {"init": cmd_init, "new": cmd_new, "solve": cmd_solve, "apply": cmd_apply, "check": cmd_check}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

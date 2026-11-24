@@ -1,0 +1,9 @@
+# Pinned. OpenCV matters: on the head camera (board small in the image) opencv-contrib 4.8.1 places
+# ChArUco corners badly (median board RMS 2.7 px on station 2) where 5.1.0 gives 0.55 px, and 4.5.4's
+# legacy detector corrupts corners outright. The station 2 center solve used exactly 5.1.0.95.
+mcap==1.6.0
+mcap-ros2-support==0.6.0
+numpy==2.2.6
+opencv-contrib-python-headless==5.1.0.95
+scipy==1.15.3
+PyYAML>=6.0
