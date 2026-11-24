@@ -12,6 +12,8 @@ WAGMI 5c282a9, grippers L002, R002, 13.812 s.
 | left bag /tf_static vs camera_mounts.json | OK | 0.000 mm / 0.000 deg |
 | left controller -> camera (bag) vs hand-eye | OK | 0.00 mm / 0.00 deg |
 | right controller -> camera (bag) vs hand-eye | OK | 0.00 mm / 0.00 deg |
+| left controller -> gripper_base (bag) vs solved | OK | 0.00 mm / 0.00 deg |
+| right controller -> gripper_base (bag) vs solved | OK | 0.00 mm / 0.00 deg |
 | center tracker_hmd -> camera (bag) vs solved | MISMATCH | 1.01 mm / 0.34 deg |
 | one parent per frame | OK | static none, tf none, both none |
 | QC verdict | OK | pass |

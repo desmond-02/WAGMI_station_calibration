@@ -1,6 +1,6 @@
 # Station 01 camera extrinsics
 
-Solved 2026-11-24T18:58:38+08:00.
+Solved 2026-11-25T00:00:49+08:00.
 
 ## Episodes
 
@@ -17,7 +17,12 @@ Lens per camera (as recorded):
 - center_wrist/left: fx 270.01 fy 269.87 cx 319.10 cy 251.30 (camera_mounts.json (solved_at 2026-11-24T18:18:48+08:00))
 - center_wrist/right: fx 270.62 fy 270.45 cx 322.51 cy 215.81 (camera_mounts.json (solved_at 2026-11-24T18:18:48+08:00))
 
-Gripper_base default the wrist entries are split against: station build v2026.11.24-2 (git 5c282a9).
+## Gripper position (controller -> gripper_base)
+
+| | used | vs WAGMI default | jaw tip moves |
+|---|---|---|---|
+| left | **own**: this station's own (fingers + jaw-tip pivot, mcap_dataset/desmond_charuchorboard_calibration_episode/Nov_18_station_1/results/wrist_mount_left.json) | 7.6 mm / 1.03 deg | 8.7 mm |
+| right | **own**: this station's own (fingers + jaw-tip pivot, mcap_dataset/desmond_charuchorboard_calibration_episode/Nov_18_station_1/results/wrist_mount_right.json) | 17.5 mm / 9.44 deg | 29.2 mm |
 
 ## Wrist cameras (hand-eye)
 
@@ -39,8 +44,8 @@ Controller -> camera optical (the measurement):
 
 Gripper_base -> camera optical (what goes on the station):
 
-- left: xyz(mm)=[-11.7, 0.2, 42.7] rotvec(deg)=[-75.29, 80.71, -70.48]; URDF camera_joint xyz [-0.011728, 0.000194, 0.042746] rpy [-0.047605, 0.176885, -0.117012]
-- right: xyz(mm)=[-6.8, 23.0, 45.9] rotvec(deg)=[-90.24, 69.13, -61.03]; URDF camera_joint xyz [-0.006812, 0.022988, 0.045909] rpy [-0.127715, 0.268164, 0.135657]
+- left: xyz(mm)=[-8.1, 7.1, 42.2] rotvec(deg)=[-76.20, 79.79, -70.44]; URDF camera_joint xyz [-0.008051, 0.007084, 0.042165] rpy [-0.058555, 0.176427, -0.104528]
+- right: xyz(mm)=[-2.6, 2.9, 42.4] rotvec(deg)=[-82.55, 78.00, -61.92]; URDF camera_joint xyz [-0.002616, 0.002885, 0.042414] rpy [-0.034149, 0.262761, 0.022542]
 
 ## Center camera (center + wrist on one board)
 

@@ -1,6 +1,6 @@
 # Station 02 camera extrinsics
 
-Solved 2026-11-24T18:55:37+08:00.
+Solved 2026-11-24T23:59:29+08:00.
 
 ## Episodes
 
@@ -17,7 +17,12 @@ Lens per camera (as recorded):
 - center_wrist/left: fx 270.15 fy 270.09 cx 325.89 cy 247.07 (camera_mounts.json (solved_at 2026-11-23T16:51:10+08:00))
 - center_wrist/right: fx 271.09 fy 271.02 cx 326.43 cy 242.60 (camera_mounts.json (solved_at 2026-11-23T16:51:10+08:00))
 
-Gripper_base default the wrist entries are split against: station build v2026.11.24-2 (git 5c282a9).
+## Gripper position (controller -> gripper_base)
+
+| | used | vs WAGMI default | jaw tip moves |
+|---|---|---|---|
+| left | default: WAGMI default (station build v2026.11.24-2 (git 5c282a9)) | 0.0 mm / 0.00 deg | 0.0 mm |
+| right | default: WAGMI default (station build v2026.11.24-2 (git 5c282a9)) | 0.0 mm / 0.00 deg | 0.0 mm |
 
 ## Wrist cameras (hand-eye)
 

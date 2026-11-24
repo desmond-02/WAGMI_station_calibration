@@ -23,7 +23,7 @@ def bag_parents(ep):
             "static_and_tf": sorted(set(static) & set(dyn))}
 
 
-def run(ep, entries, X_by_side, center_T):
+def run(ep, entries, X_by_side, center_T, gripper_base_by_side=None):
     """entries: {port: entry} as applied. X_by_side: {side: controller -> optical}. Returns (rows, info)."""
     rows = []
 
@@ -56,6 +56,10 @@ def run(ep, entries, X_by_side, center_T):
         C = bag.static_chain(static, f"{side}_camera_optical_frame", f"tracker_{side}_controller")
         mm, deg = diff(C, np.array(X))
         add(f"{side} controller -> camera (bag) vs hand-eye", mm < 0.1 and deg < 0.05, f"{mm:.2f} mm / {deg:.2f} deg")
+    for side, G in (gripper_base_by_side or {}).items():
+        C = bag.static_chain(static, f"{side}_gripper_base", f"tracker_{side}_controller")
+        mm, deg = diff(C, np.array(G))
+        add(f"{side} controller -> gripper_base (bag) vs solved", mm < 0.1 and deg < 0.05, f"{mm:.2f} mm / {deg:.2f} deg")
     if center_T is not None:
         C = bag.static_chain(static, "center_camera_optical_frame", "tracker_hmd")
         mm, deg = diff(C, np.array(center_T))

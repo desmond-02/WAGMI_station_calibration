@@ -1,0 +1,31 @@
+# This station's own gripper position, measured (CAD fingers fitted to the real fingers in the
+# wrist image + jaw-tip pivot). solve uses it instead of the WAGMI default for these sides.
+gripper:
+  left:
+    T_gripper_base_optical:
+      xyz:
+      - -0.008051
+      - 0.007084
+      - 0.042165
+      quat_xyzw:
+      - -0.529502
+      - 0.554422
+      - -0.489477
+      - 0.415518
+    source: fingers + jaw-tip pivot, mcap_dataset/desmond_charuchorboard_calibration_episode/Nov_18_station_1/results/wrist_mount_left.json
+    note: same physical grippers as today; board IDs were L002/R019 on Nov 18, L001/R001
+      now (user, 2026-11-24)
+  right:
+    T_gripper_base_optical:
+      xyz:
+      - -0.002616
+      - 0.002885
+      - 0.042414
+      quat_xyzw:
+      - -0.576872
+      - 0.545062
+      - -0.432679
+      - 0.427686
+    source: fingers + jaw-tip pivot, mcap_dataset/desmond_charuchorboard_calibration_episode/Nov_18_station_1/results/wrist_mount_right.json
+    note: same physical grippers as today; board IDs were L002/R019 on Nov 18, L001/R001
+      now (user, 2026-11-24)

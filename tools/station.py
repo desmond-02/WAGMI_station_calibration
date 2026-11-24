@@ -14,6 +14,7 @@ import yaml
 XACRO_IN_IMAGE = "/opt/wagmi/ws/install/share/tracker_device_description/urdf/tracker_hand.urdf.xacro"
 BRINGUP_IN_IMAGE = "/opt/wagmi/ws/install/share/tracker_device_bringup/launch/bringup.launch.py"
 EXTRINSICS = "/home/robo/.wagmi/camera_extrinsics.yaml"
+GRIPPER_MOUNTS = "/home/robo/.wagmi/gripper_mounts.yaml"
 
 # Runs inside the wagmi container: every /tf_static edge, then the chains that matter.
 _LIVE_TF = r'''
@@ -42,6 +43,8 @@ def chain(frame, base):
         p, Tp = M[f]; T = Tp @ T; f = p
     return T.tolist()
 print(json.dumps({"double_parents": {k: sorted(v) for k, v in par.items() if len(v) > 1},
+                  "left_gripper_base": chain("left_gripper_base", "tracker_left_controller"),
+                  "right_gripper_base": chain("right_gripper_base", "tracker_right_controller"),
                   "left": chain("left_camera_optical_frame", "tracker_left_controller"),
                   "right": chain("right_camera_optical_frame", "tracker_right_controller"),
                   "center": chain("center_camera_optical_frame", "tracker_hmd")}))
@@ -84,18 +87,29 @@ class Station:
         n = self.run('find ~/recordings ~/wagmi_recordings -name "*.mcap*" -mmin -2 2>/dev/null | wc -l').strip()
         return int(n or 0) > 0
 
+    def supports_station_gripper_base(self):
+        return self.run(f"docker exec wagmi grep -c T_controller_gripper_base {BRINGUP_IN_IMAGE}", check=False).strip() not in ("", "0")
+
+    def read_file(self, path):
+        return self.run(f"cat {path} 2>/dev/null", check=False)
+
     def read_extrinsics(self):
-        return self.run(f"cat {EXTRINSICS} 2>/dev/null", check=False)
+        return self.read_file(EXTRINSICS)
+
+    def write_file(self, path, text):
+        """Back up the current file (if any) next to it as <name>_old_<time>.yaml, then install text
+        (root-owned, like the files WAGMI writes). Returns the backup name, or None if there was no file."""
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        name = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        backup = f"{name}_old_{ts}.yaml"
+        self.run("cat > /tmp/wagmi_calib_upload.yaml", input=text)
+        out = self.run(f"set -e; if [ -f {path} ]; then sudo cp -p {path} ~/.wagmi/{backup}; echo had; fi; "
+                       f"sudo install -o root -g root -m 644 /tmp/wagmi_calib_upload.yaml {path}; "
+                       f"rm -f /tmp/wagmi_calib_upload.yaml")
+        return backup if "had" in out else None
 
     def write_extrinsics(self, text):
-        """Backup the current file (if any) next to it, then install text. Returns the backup name."""
-        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup = f"camera_extrinsics_old_{ts}.yaml"
-        self.run("cat > /tmp/wagmi_calib_extrinsics.yaml", input=text)
-        self.run(f"set -e; if [ -f {EXTRINSICS} ]; then sudo cp -p {EXTRINSICS} ~/.wagmi/{backup}; fi; "
-                 f"sudo install -o root -g root -m 644 /tmp/wagmi_calib_extrinsics.yaml {EXTRINSICS}; "
-                 f"rm -f /tmp/wagmi_calib_extrinsics.yaml")
-        return backup
+        return self.write_file(EXTRINSICS, text)
 
     def restart_and_wait(self, timeout_s=150):
         """Restart WAGMI; return bringup's camera lines from AFTER the restart (never older logs)."""

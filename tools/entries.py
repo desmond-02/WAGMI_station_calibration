@@ -47,16 +47,24 @@ def _pose_fields(T):
             "xyz": [round(float(v), 6) for v in T[:3, 3]]}
 
 
-def wrist_entry(side, T_gb_opt, he, episode, solved_at, gripper_ids):
+def gripper_base_record(T):
+    """{xyz, rpy} of a controller -> gripper_base, as stored with a wrist entry and in gripper_mounts.yaml."""
+    return {"xyz": [round(float(v), 6) for v in T[:3, 3]], "rpy": [round(v, 6) for v in rpy_of(T)]}
+
+
+def wrist_entry(side, T_gb_opt, he, episode, solved_at, gripper_ids, gb_used):
     return {
+        # The controller -> gripper_base this entry was split against. WAGMI's bringup compares it
+        # with the gripper_base in effect and warns if they differ (the camera would move).
+        "gripper_base_used": gb_used,
         "T_body_cam": _pose_fields(T_gb_opt),
         "base_frame": "tracker_origin",
         "body_frame": f"{side}_gripper_base",
         "camera_frame": f"{side}_camera_optical_frame",
         "method": "hand_eye",
         "note": (f"Hand-eye (PARK, {he['views_used']} still views) gives controller -> camera; split against "
-                 f"the WAGMI default controller -> gripper_base, so only valid with that default "
-                 f"(see gripper_base_used in results). Grippers {', '.join(gripper_ids) or '?'}."),
+                 f"the controller -> gripper_base in gripper_base_used, so only valid with that gripper_base. "
+                 f"Grippers {', '.join(gripper_ids) or '?'}."),
         "quality": {"n_views": int(he["views_used"]), "reproj_median_px": round(he["reproj_median_px"], 2),
                     "verdict": "consistent"},
         "role_at_capture": side,

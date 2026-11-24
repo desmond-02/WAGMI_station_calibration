@@ -38,9 +38,20 @@ applied that day (wrist 0.0 mm / 0.00 deg; center within 1 mm, which also averag
    default is the one the entries were split against, camera ports unchanged, not recording), shows the
    change, asks, backs up `~/.wagmi/camera_extrinsics.yaml` on the station, writes, restarts WAGMI and
    verifies the live tree (one parent per frame; cameras exactly where solved).
-7. **Test episode**: record ~30 s with both grippers in the middle of the head camera's view, opening
-   and closing the jaws. Copy it to `episodes/test/`, then `python calib.py check stations/station_N/<date>_calib1`
-   (seconds): `results/check.md` + `confirm_wrist.jpg`, `confirm_center.jpg`.
+7. **Check**: let the station record any ordinary episode after apply, then
+   `python calib.py check stations/station_N/<date>_calib1 --fetch-latest` (copies the station's newest
+   finished episode into `episodes/test/`; or put one there yourself and drop the flag). Seconds:
+   `results/check.md` + `confirm_wrist.jpg`, `confirm_center.jpg`.
+
+**A station whose gripper sits differently on its controller** (wrist preview: green fingers clearly off
+the real fingers, e.g. station 1's right): give it its own gripper from a fingers + jaw-tip pivot
+measurement (`wrist_mount_<side>.json`), then solve again:
+```
+python calib.py gripper stations/station_N/<date>_calib1 --from <folder with wrist_mount_left/right.json> [--sides right]
+```
+The measured gripper_base -> camera is kept, controller -> gripper_base follows from today's hand-eye (the
+camera stays exactly where measured), and `apply` also writes `T_controller_gripper_base` into the station's
+`~/.wagmi/gripper_mounts.yaml` (needs WAGMI faf3fbc or later; apply refuses otherwise).
 
 First time for a station: `python calib.py init stations/station_N --host <tailscale ip>` writes
 `station.yaml` (station id, camera USB ports, WAGMI build) from the station itself.
@@ -55,9 +66,10 @@ stations/station_N/
   station.yaml           station facts (from init)
   applied.log            every apply: when, which calibration, which station backup, live check
   <date>_calibK/         one folder per calibration; a second calibration gets a new folder
+    gripper.yaml         optional: this station's own measured gripper (from `calib.py gripper`)
     episodes/            handeye/, center_wrist/, test/   (not in git)
     work/                cached board detections           (not in git; safe to delete)
-    results/             report.md, camera_extrinsics.yaml, handeye_*.json, center.json, solve.json,
+    results/             report.md, camera_extrinsics.yaml, [gripper_mounts.yaml], handeye_*.json, center.json, solve.json,
                          preview_*.jpg, check.md, confirm_*.jpg, applied/ (station file before/after)
 ```
 
@@ -70,8 +82,8 @@ stations/station_N/
   If the fleet default ever changes again, solve again (no new recording needed) and apply.
 - **Wrist preview shows the gripper clamp.** If the green fingers are clearly off the real fingers, that
   station's gripper sits on its controller differently from station 2's (seen on station 1's right
-  gripper, ~2.5 cm at the jaw tip). The camera is still right; the gripper drawing is not. Fixing that
-  needs a per-station gripper_base, which WAGMI does not take yet.
+  gripper, ~2.5 cm at the jaw tip). The camera is still right; the gripper drawing is not. Fix it with
+  `calib.py gripper` (above); it needs a fingers + jaw-tip pivot measurement of that station.
 - **OpenCV is pinned to 5.1.0.95** (requirements.txt): 4.8 misplaces ChArUco corners on the small
   head-camera board (2.7 px vs 0.55 px on station 2). Use the venv:
   `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`, then `.venv/bin/python calib.py ...`.
