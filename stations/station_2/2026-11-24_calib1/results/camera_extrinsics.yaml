@@ -1,4 +1,4 @@
-# Station 02 camera extrinsics, solved 2026-11-24T17:46:00+08:00 by WAGMI_station_calibration.
+# Station 02 camera extrinsics, solved 2026-11-24T18:55:37+08:00 by WAGMI_station_calibration.
 # Wrist entries are split against the gripper_base default of station build v2026.11.24-2 (git 5c282a9):
 #   {"left": {"gripper_xyz": [0.046517, -0.053684, -0.005938], "gripper_rpy": [-2.931222, 0.53992, -0.994307]}, "right": {"gripper_xyz": [-0.040591, -0.056967, 0.000796], "gripper_rpy": [2.945243, 0.477178, -2.28624]}}
 # valid only on a WAGMI build with that default.
@@ -29,7 +29,7 @@ camera_extrinsics:
       n_views: 57
       verdict: consistent
     role_at_capture: center
-    solved_at: '2026-11-24T17:46:00+08:00'
+    solved_at: '2026-11-24T18:55:37+08:00'
     source: center + wrist cam on one static ChArUco board, episode ep_64_20261124_092622
       (WAGMI_station_calibration)
   0000:06:00.3-1:
@@ -59,7 +59,7 @@ camera_extrinsics:
       reproj_median_px: 0.39
       verdict: consistent
     role_at_capture: right
-    solved_at: '2026-11-24T17:46:00+08:00'
+    solved_at: '2026-11-24T18:55:37+08:00'
     source: right wrist cam hand-eye, episode ep_64_20261124_093434 (WAGMI_station_calibration)
   0000:06:00.4-1:
     T_body_cam:
@@ -88,5 +88,5 @@ camera_extrinsics:
       reproj_median_px: 0.38
       verdict: consistent
     role_at_capture: left
-    solved_at: '2026-11-24T17:46:00+08:00'
+    solved_at: '2026-11-24T18:55:37+08:00'
     source: left wrist cam hand-eye, episode ep_64_20261124_093434 (WAGMI_station_calibration)

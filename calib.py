@@ -152,7 +152,8 @@ def cmd_solve(a):
     jobs = [(he_ep, s, os.path.join(work, f"det_handeye_{s}_s4.npz"), 4) for s in SIDES] + \
            [(cw_ep, "center", os.path.join(work, "det_center_wrist_center_s4.npz"), 4)] + \
            [(cw_ep, s, os.path.join(work, f"det_center_wrist_{s}_s2.npz"), 2) for s in SIDES]
-    with ProcessPoolExecutor(max_workers=min(5, os.cpu_count() or 1)) as ex:
+    # 3 at a time: each decodes a full camera stream; 5 at once ran a 19 GB PC out of memory on 2 GB takes
+    with ProcessPoolExecutor(max_workers=min(3, os.cpu_count() or 1)) as ex:
         list(ex.map(_detect_job, jobs))
 
     he_poses, he_static, _ = bag.tracking(he_ep)

@@ -128,33 +128,42 @@ def _has_sps(d):
     return any(m.end() < len(d) and d[m.end()] & 31 == 7 for m in re.finditer(b"\x00\x00\x01", d))
 
 
-def video_packets(ep, cam):
-    """(stamps_s, packets) from the first keyframe on: ffmpeg drops packets before it, so the
-    stamps would otherwise be shifted against the decoded frames."""
-    ts, pk = [], []
-    for _, m in iter_messages(ep, [f"/{cam}_camera/image_raw/ffmpeg"]):
-        ts.append(m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)
-        pk.append(bytes(m.data))
-    k0 = next((i for i, d in enumerate(pk) if _has_sps(d)), None)
-    if k0 is None:
+def video_file(ep, cam):
+    """Write one camera's H.264 stream to a temp file, from the first keyframe on (ffmpeg drops
+    packets before it, so the stamps would otherwise be shifted against the decoded frames).
+    Streams packet by packet: a long take is GBs and several cameras are decoded in parallel.
+    Returns (stamps_s, path); the caller deletes path."""
+    ts = []
+    started = False
+    f = tempfile.NamedTemporaryFile(suffix=".h264", delete=False)
+    try:
+        for _, m in iter_messages(ep, [f"/{cam}_camera/image_raw/ffmpeg"]):
+            d = bytes(m.data)
+            if not started:
+                if not _has_sps(d):
+                    continue
+                started = True
+            f.write(d)
+            ts.append(m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)
+    finally:
+        f.close()
+    if not ts:
+        os.remove(f.name)
         raise SystemExit(f"{ep}: no keyframe in /{cam}_camera")
-    return np.array(ts[k0:]), pk[k0:]
+    return np.array(ts), f.name
 
 
-def decode(packets, pix="gray"):
-    """Yield (index, frame), frame i belonging to stamp i.
+def decode(path, pix="gray"):
+    """Yield (index, frame) from an H.264 file, frame i belonging to stamp i.
 
     Plain ffmpeg defaults on purpose: "-vsync passthrough" was tried and hands frames out of
     order on these streams (mean pixel error growing from frame 1, board RMS 0.55 -> 2.7 px).
     The defaults can emit a few more frames than packets over a long take (3 in 28 000 seen);
     still-moment gating absorbs that, and it is what station 2 was solved with."""
     ch = 1 if pix == "gray" else 3
-    with tempfile.NamedTemporaryFile(suffix=".h264", delete=False) as f:
-        f.write(b"".join(packets))
-        path = f.name
+    p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "h264", "-i", path,
+                          "-f", "rawvideo", "-pix_fmt", pix, "-"], stdout=subprocess.PIPE)
     try:
-        p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "h264", "-i", path,
-                              "-f", "rawvideo", "-pix_fmt", pix, "-"], stdout=subprocess.PIPE)
         n = 0
         while True:
             buf = p.stdout.read(W * H * ch)
@@ -162,10 +171,10 @@ def decode(packets, pix="gray"):
                 break
             yield n, np.frombuffer(buf, np.uint8).reshape((H, W) if ch == 1 else (H, W, 3))
             n += 1
-        p.stdout.close()
-        p.wait()
     finally:
-        os.remove(path)
+        p.stdout.close()
+        p.kill()
+        p.wait()
 
 
 def detect(ep, cam, out_npz, stride=4):
@@ -173,16 +182,19 @@ def detect(ep, cam, out_npz, stride=4):
     if os.path.exists(out_npz):
         return out_npz
     K, D, src = lens(ep, cam)
-    ts, pk = video_packets(ep, cam)
+    ts, path = video_file(ep, cam)
     det = board.make_detector()
     res, n = [], 0
-    for i, img in decode(pk, "gray"):
-        n = i + 1
-        if i % stride:
-            continue
-        cc, ci, _, _ = det.detectBoard(img)
-        if ci is not None and len(ci) >= board.MIN_CORNERS_DETECT:
-            res.append((i, ts[i] if i < len(ts) else np.nan, ci.reshape(-1), cc.reshape(-1, 2)))
+    try:
+        for i, img in decode(path, "gray"):
+            n = i + 1
+            if i % stride:
+                continue
+            cc, ci, _, _ = det.detectBoard(img)
+            if ci is not None and len(ci) >= board.MIN_CORNERS_DETECT:
+                res.append((i, ts[i] if i < len(ts) else np.nan, ci.reshape(-1), cc.reshape(-1, 2)))
+    finally:
+        os.remove(path)
     if abs(n - len(ts)) > 10:
         print(f"  WARNING {cam}: decoded {n} frames for {len(ts)} packets; stamps may be offset")
     tmp = out_npz + ".tmp.npz"

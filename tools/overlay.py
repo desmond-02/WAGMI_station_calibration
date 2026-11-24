@@ -140,15 +140,20 @@ def _label(img, top, bottom):
 
 def _frames_at(ep, cam, picks_t=None, n=4, lo=0.15, hi=0.85):
     """[(t, bgr frame)] at the given times (nearest frame) or n evenly spaced."""
-    ts, pk = bag.video_packets(ep, cam)
+    ts, path = bag.video_file(ep, cam)
     if picks_t is None:
         want = set(np.linspace(len(ts) * lo, len(ts) * hi, n).astype(int))
     else:
         want = {int(np.argmin(abs(ts - t))) for t in picks_t}
     out = []
-    for i, img in bag.decode(pk, "bgr24"):
-        if i in want:
-            out.append((float(ts[i]), img.copy()))
+    try:
+        for i, img in bag.decode(path, "bgr24"):
+            if i in want:
+                out.append((float(ts[min(i, len(ts) - 1)]), img.copy()))
+            if i >= max(want):
+                break
+    finally:
+        os.remove(path)
     return out
 
 
