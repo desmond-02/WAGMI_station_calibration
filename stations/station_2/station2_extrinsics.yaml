@@ -1,0 +1,129 @@
+# Station 2 camera + gripper extrinsics, as live on the station (~/.wagmi/camera_extrinsics.yaml + WAGMI default gripper).
+# quaternions written with w >= 0 (same as the station file).
+station: '02'
+pc: pc64
+applied_on_station: 2026-11-24 (center 12:46, wrists 15:28, labels 16:41), WAGMI v2026.11.24-3 now
+units: metres, radians; rpy = fixed-axis roll-pitch-yaw (URDF convention); optical frames = OpenCV (x right, y down, z forward)
+center_camera:
+  parent: tracker_hmd
+  child: center_camera_optical_frame
+  method: hand_eye (center + wrist cam on one fixed ChArUco board)
+  xyz_m:
+  - 0.000325
+  - 0.0418
+  - -0.1069
+  quat_xyzw:
+  - 0.864912
+  - -0.008776
+  - -0.003359
+  - 0.501835
+  rpy_rad:
+  - 2.090131
+  - -0.002998
+  - -0.018553
+wrist_cameras:
+  left:
+    controller_to_camera:
+      parent: tracker_left_controller
+      child: left_camera_optical_frame
+      method: hand_eye (the measurement)
+      xyz_m:
+      - 0.036719
+      - -0.024901
+      - -0.037513
+      quat_xyzw:
+      - 0.804532
+      - 0.15279
+      - 0.226127
+      - 0.527494
+      rpy_rad:
+      - 1.926729
+      - -0.204074
+      - 0.517462
+    gripper_base_to_camera:
+      parent: left_gripper_base
+      child: left_camera_optical_frame
+      note: what the station file stores
+      xyz_m:
+      - -0.009048
+      - 0.001509
+      - 0.042864
+      quat_xyzw:
+      - -0.529964
+      - 0.557386
+      - -0.465441
+      - 0.437976
+      rpy_rad:
+      - -1.75492
+      - -0.005091
+      - -1.625454
+  right:
+    controller_to_camera:
+      parent: tracker_right_controller
+      child: right_camera_optical_frame
+      method: hand_eye (the measurement)
+      xyz_m:
+      - -0.039594
+      - -0.026581
+      - -0.032684
+      quat_xyzw:
+      - 0.777382
+      - -0.148962
+      - -0.251546
+      - 0.556966
+      rpy_rad:
+      - 1.833502
+      - 0.227109
+      - -0.553061
+    gripper_base_to_camera:
+      parent: right_gripper_base
+      child: right_camera_optical_frame
+      note: what the station file stores
+      xyz_m:
+      - -0.005578
+      - 0.010895
+      - 0.043536
+      quat_xyzw:
+      - -0.562259
+      - 0.547731
+      - -0.467169
+      - 0.406951
+      rpy_rad:
+      - -1.805985
+      - -0.079625
+      - -1.607432
+grippers:
+  left:
+    parent: tracker_left_controller
+    child: left_gripper_base
+    method: finger fit + jaw-tip pivot (2026-11-19), now the WAGMI fleet default
+    xyz_m:
+    - 0.046517
+    - -0.053684
+    - -0.005938
+    quat_xyzw:
+    - -0.829074
+    - 0.481722
+    - 0.184853
+    - 0.215429
+    rpy_rad:
+    - -2.931222
+    - 0.53992
+    - -0.994307
+  right:
+    parent: tracker_right_controller
+    child: right_gripper_base
+    method: finger fit + jaw-tip pivot (2026-11-19), now the WAGMI fleet default
+    xyz_m:
+    - -0.040591
+    - -0.056967
+    - 0.000796
+    quat_xyzw:
+    - -0.422146
+    - 0.870291
+    - 0.184211
+    - 0.174509
+    rpy_rad:
+    - 2.945243
+    - 0.477178
+    - -2.28624
