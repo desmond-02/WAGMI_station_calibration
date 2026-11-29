@@ -5,7 +5,7 @@ Measures where each camera sits, per station, and puts it on the station:
 | camera | measured as | method |
 |---|---|---|
 | left / right wrist | controller -> wrist camera, by hand-eye against a fixed ChArUco board | `hand_eye` |
-| center (head) | tracker_hmd -> center camera, through a wrist camera seeing the same board at the same moment | `hand_eye` (label) |
+| center (head) | tracker_hmd -> center camera, through a wrist camera seeing the same board at the same moment (default), **or** by hand-eye on the headset alone (`solve --center handeye`) | `hand_eye` |
 
 The lens (intrinsics) is **not** done here: save it on the station with the lens page
 (`eastworlds/wholebody_calibration`) **before** recording. `solve` refuses recordings made with the
@@ -23,12 +23,20 @@ applied that day (wrist 0.0 mm / 0.00 deg; center within 1 mm, which also averag
 3. **Record the center + wrist episode** (5 min). Board fixed. Keep the board in the head camera's view
    while one wrist camera also sees it; move that wrist to different angles, holding still each time.
    Left, then right.
+   **Or, instead of 3 (easier for the operator): record a head hand-eye episode.** Board fixed. Wear the
+   headset and look at the board from many head angles: nod up/down, turn left/right **and tilt the head
+   sideways**, closer and further, holding still about a second each time. No wrist camera needs to see
+   the board. (It can also be the tail of the hand-eye episode: left gripper, right gripper, then the head.)
 4. Copy both `ep_...` folders from the station to this PC:
    ```
    python calib.py new stations/station_N --name calib1      # creates stations/station_N/<date>_calib1/episodes/...
    ```
-   hand-eye episode -> `episodes/handeye/`, center + wrist episode -> `episodes/center_wrist/`.
+   hand-eye episode -> `episodes/handeye/`, center + wrist episode -> `episodes/center_wrist/`,
+   head hand-eye episode -> `episodes/center_handeye/` (the same episode may sit in two folders).
 5. **Solve** (about 4-5 min): `python calib.py solve stations/station_N/<date>_calib1`
+   - center method: `--center auto` (default) uses center + wrist when that episode is there, else the head
+     hand-eye; `--center handeye` / `--center wrist` to choose. With both episodes, both are solved and
+     the report compares them; only the chosen one goes into camera_extrinsics.yaml.
    - `results/report.md`: numbers and quality
    - `results/preview_wrist.jpg`, `preview_center.jpg`: as recorded vs NEW, on your own recordings,
      before anything is applied. Wrist: green fingers should sit on the real fingers. Center: orange
@@ -89,4 +97,10 @@ stations/station_N/
   `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`, then `.venv/bin/python calib.py ...`.
 - **Needs WAGMI 9da0bf4 or later on the station** (wrist mounts go into the URDF). On older builds a
   wrist entry would give the camera two parents; `apply` refuses.
-- The center label is `hand_eye` by decision (2026-11-24); the number comes from the center + wrist chain.
+- The center label is `hand_eye` by decision (2026-11-24), for both center methods.
+- **Head hand-eye (2026-11-30)**: tested on the center + wrist episodes of stations 1-3 (head turned only
+  ~17 deg): within 2-6 mm / 0.2-1.1 deg of the center + wrist result, but the five methods disagreed by
+  10-66 mm. That spread is the sign the head did not turn enough; a dedicated head recording with ~40 deg
+  of nod, turn and sideways tilt should bring it to a few mm. Prove it once on a station with both
+  episodes before relying on it alone. If the headset is taken off and moved by hand, the Pico may stop
+  tracking (wear sensor): wearing it is safest.

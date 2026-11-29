@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""WAGMI station camera extrinsics: wrist cameras (hand-eye) and center camera (through a wrist camera).
+"""WAGMI station camera extrinsics: wrist cameras (hand-eye) and center camera (through a wrist camera,
+or by hand-eye on the headset alone with  solve --center handeye).
 
   calib.py init   stations/station_N --host <tailscale ip>     station.yaml from the station itself
   calib.py new    stations/station_N [--name calib1]           a dated calibration folder to copy episodes into
+  calib.py solve  ... --center handeye                          center camera by hand-eye on the headset alone
   calib.py solve  stations/station_N/<calibration>             episodes -> results/ + report.md + preview sheets
   calib.py apply  stations/station_N/<calibration> [--dry-run] [--yes]
                                                                backup, write, restart, verify the live tree
@@ -24,7 +26,7 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from tools import bag, center, check, entries, handeye, overlay  # noqa: E402
+from tools import bag, center, center_handeye, check, entries, handeye, overlay  # noqa: E402
 from tools.geometry import diff, fmt_diff, from_xyz_quat, inv, report  # noqa: E402
 from tools.station import GRIPPER_MOUNTS, Station  # noqa: E402
 
@@ -87,10 +89,11 @@ def cmd_init(a):
 def cmd_new(a):
     name = f"{datetime.date.today().isoformat()}_{a.name}"
     d = os.path.join(a.station_dir, name)
-    for k in ("handeye", "center_wrist", "test"):
+    for k in ("handeye", "center_wrist", "center_handeye", "test"):
         os.makedirs(os.path.join(d, "episodes", k), exist_ok=True)
     print(f"created {d}\n  copy the hand-eye episode into      {d}/episodes/handeye/\n"
           f"  copy the center+wrist episode into  {d}/episodes/center_wrist/\n"
+          f"  or the head hand-eye episode into   {d}/episodes/center_handeye/  (solve --center handeye)\n"
           f"  (after apply) the test episode into {d}/episodes/test/")
 
 
@@ -159,18 +162,39 @@ def cmd_solve(a):
     cfg = load_station(station_dir_of(calib))
     ports = cfg["camera_ports"]
     he_ep = one_episode(calib, "handeye")
-    cw_ep = one_episode(calib, "center_wrist")
+    cw_ep = one_episode(calib, "center_wrist", required=False)
+    ch_ep = one_episode(calib, "center_handeye", required=False)
+    # Which center method: "wrist" = center + wrist camera on one board (the original, default when its
+    # episode is there), "handeye" = hand-eye on the headset alone. "auto" keeps today's behaviour.
+    use = a.center
+    if use == "auto":
+        use = "wrist" if cw_ep else "handeye"
+    if use == "wrist" and not cw_ep:
+        raise SystemExit(f"--center wrist needs an episode in {calib}/episodes/center_wrist/")
+    if use == "handeye" and not ch_ep:
+        raise SystemExit(f"--center handeye needs an episode in {calib}/episodes/center_handeye/ "
+                         "(the head looking at the fixed board from many angles; may be the hand-eye episode itself)")
     work, res = os.path.join(calib, "work"), os.path.join(calib, "results")
     os.makedirs(work, exist_ok=True)
     os.makedirs(res, exist_ok=True)
 
     print("episodes:")
-    infos = {"handeye": bag.episode_info(he_ep), "center_wrist": bag.episode_info(cw_ep)}
+    infos = {"handeye": bag.episode_info(he_ep)}
+    if cw_ep:
+        infos["center_wrist"] = bag.episode_info(cw_ep)
+    if ch_ep:
+        infos["center_handeye"] = bag.episode_info(ch_ep)
     for k, i in infos.items():
-        print(f"  {k:13s} {i['episode']}  build {str(i.get('code_revision'))[:7]}  grippers {i['grippers']}  {i.get('duration_s')} s")
+        print(f"  {k:14s} {i['episode']}  build {str(i.get('code_revision'))[:7]}  grippers {i['grippers']}  {i.get('duration_s')} s")
+    print(f"center camera method: {'center + wrist camera' if use == 'wrist' else 'hand-eye on the headset alone'}")
     # Lens: every camera used must carry its own lens, not the fleet default.
     lenses = {}
-    for kind, ep, cams in (("handeye", he_ep, SIDES), ("center_wrist", cw_ep, ("center",) + SIDES)):
+    lens_jobs = [("handeye", he_ep, SIDES)]
+    if cw_ep:
+        lens_jobs.append(("center_wrist", cw_ep, ("center",) + SIDES))
+    if ch_ep:
+        lens_jobs.append(("center_handeye", ch_ep, ("center",)))
+    for kind, ep, cams in lens_jobs:
         for cam in cams:
             K, D, src = bag.lens(ep, cam)
             if bag.is_fleet_default_lens(K):
@@ -178,10 +202,13 @@ def cmd_solve(a):
                                  "station's lens with the lens page first, restart WAGMI, then record again.")
             lenses[f"{kind}/{cam}"] = {"fx": float(K[0, 0]), "fy": float(K[1, 1]), "cx": float(K[0, 2]),
                                        "cy": float(K[1, 2]), "D": [float(v) for v in D], "from": src}
-    for cam in SIDES:
-        a_, b_ = lenses[f"handeye/{cam}"], lenses[f"center_wrist/{cam}"]
+    pairs_to_compare = [(f"handeye/{c}", f"center_wrist/{c}") for c in SIDES if cw_ep]
+    if cw_ep and ch_ep:
+        pairs_to_compare.append(("center_wrist/center", "center_handeye/center"))
+    for ka, kb in pairs_to_compare:
+        a_, b_ = lenses[ka], lenses[kb]
         if abs(a_["fx"] - b_["fx"]) > 0.01 or abs(a_["cx"] - b_["cx"]) > 0.01:
-            print(f"  WARNING: {cam} lens differs between the two episodes (fx {a_['fx']:.2f} vs {b_['fx']:.2f})")
+            print(f"  WARNING: lens differs between {ka} and {kb} (fx {a_['fx']:.2f} vs {b_['fx']:.2f})")
 
     defaults, defaults_src = gripper_defaults(cfg, a.local_wagmi)
     print(f"gripper_base default from {defaults_src}")
@@ -190,15 +217,17 @@ def cmd_solve(a):
     # Every 4th frame is plenty for hand-eye. The center solve pairs center and wrist frames within
     # 20 ms, and the two cameras are not in step: checking every 2nd wrist frame guarantees a partner
     # within 10 ms for every center frame instead of leaving it to the luck of the phase.
-    jobs = [(he_ep, s, os.path.join(work, f"det_handeye_{s}_s4.npz"), 4) for s in SIDES] + \
-           [(cw_ep, "center", os.path.join(work, "det_center_wrist_center_s4.npz"), 4)] + \
-           [(cw_ep, s, os.path.join(work, f"det_center_wrist_{s}_s2.npz"), 2) for s in SIDES]
+    jobs = [(he_ep, s, os.path.join(work, f"det_handeye_{s}_s4.npz"), 4) for s in SIDES]
+    if cw_ep:
+        jobs += [(cw_ep, "center", os.path.join(work, "det_center_wrist_center_s4.npz"), 4)] + \
+                [(cw_ep, s, os.path.join(work, f"det_center_wrist_{s}_s2.npz"), 2) for s in SIDES]
+    if ch_ep:
+        jobs += [(ch_ep, "center", os.path.join(work, "det_center_handeye_center_s4.npz"), 4)]
     # 3 at a time: each decodes a full camera stream; 5 at once ran a 19 GB PC out of memory on 2 GB takes
     with ProcessPoolExecutor(max_workers=min(3, os.cpu_count() or 1)) as ex:
         list(ex.map(_detect_job, jobs))
 
     he_poses, he_static, _ = bag.tracking(he_ep)
-    cw_poses, cw_static, _ = bag.tracking(cw_ep)
     he, X = {}, {}
     for s in SIDES:
         det = bag.load_detections(os.path.join(work, f"det_handeye_{s}_s4.npz"))
@@ -210,18 +239,43 @@ def cmd_solve(a):
         dump_json(os.path.join(res, f"handeye_{s}.json"), he[s])
         print(f"  {s} hand-eye: {he[s]['views_used']} views, controller -> camera {report(X[s])}")
 
-    det_c = bag.load_detections(os.path.join(work, "det_center_wrist_center_s4.npz"))
-    det_w = {s: bag.load_detections(os.path.join(work, f"det_center_wrist_{s}_s2.npz")) for s in SIDES}
-    rec_center = bag.static_chain(cw_static, "center_camera_optical_frame", "tracker_hmd")
-    ce = center.solve(det_c, det_w, cw_poses, {s: X[s] for s in SIDES}, rec_center)
-    if "error" in ce:
-        raise SystemExit(f"center: {ce['error']}")
-    dump_json(os.path.join(res, "center.json"), ce)
-    Tc = np.array(ce["T"])
-    for s, v in ce["sides"].items():
-        if v.get("T"):
-            print(f"  center via {s}: {v['poses_used']} poses, {report(np.array(v['T']))}")
-    print(f"  center (both): {report(Tc)}")
+    ce, ch = None, None
+    cw_static = ch_static = None
+    if cw_ep:
+        cw_poses, cw_static, _ = bag.tracking(cw_ep)
+        det_c = bag.load_detections(os.path.join(work, "det_center_wrist_center_s4.npz"))
+        det_w = {s: bag.load_detections(os.path.join(work, f"det_center_wrist_{s}_s2.npz")) for s in SIDES}
+        rec_center = bag.static_chain(cw_static, "center_camera_optical_frame", "tracker_hmd")
+        ce = center.solve(det_c, det_w, cw_poses, {s: X[s] for s in SIDES}, rec_center)
+        if "error" in ce:
+            if use == "wrist":
+                raise SystemExit(f"center: {ce['error']}")
+            print(f"  center + wrist: {ce['error']} (not used)")
+            ce = None
+        else:
+            dump_json(os.path.join(res, "center.json"), ce)
+            for s, v in ce["sides"].items():
+                if v.get("T"):
+                    print(f"  center via {s}: {v['poses_used']} poses, {report(np.array(v['T']))}")
+            print(f"  center + wrist (both): {report(np.array(ce['T']))}")
+    if ch_ep:
+        ch_poses, ch_static, _ = bag.tracking(ch_ep)
+        det_ch = bag.load_detections(os.path.join(work, "det_center_handeye_center_s4.npz"))
+        rec_center_ch = bag.static_chain(ch_static, "center_camera_optical_frame", "tracker_hmd")
+        ch = center_handeye.solve(det_ch, ch_poses["hmd"], rec_center_ch)
+        if "error" in ch:
+            if use == "handeye":
+                raise SystemExit(f"center hand-eye: {ch['error']}")
+            print(f"  center hand-eye: {ch['error']} (not used)")
+            ch = None
+        else:
+            dump_json(os.path.join(res, "center_handeye.json"), ch)
+            print(f"  center hand-eye: {ch['views_used']} views, head turned {ch['controller_turn_vs_mean_deg']['median']:.0f} deg "
+                  f"(median), tracker_hmd -> center {report(np.array(ch['X']))}")
+    if ce and ch:
+        print(f"  center: hand-eye vs center + wrist: {fmt_diff(np.array(ce['T']), np.array(ch['X']))}")
+    Tc = np.array(ce["T"]) if use == "wrist" else np.array(ch["X"])
+    print(f"  center used ({use}): {report(Tc)}")
 
     solved_at = now_iso()
     own = load_own_gripper(calib)
@@ -244,7 +298,10 @@ def cmd_solve(a):
     ent = {ports[s]: entries.wrist_entry(s, T_gb_opt[s], he[s], infos["handeye"]["episode"], solved_at, grippers,
                                          {"xyz": gb_used[s]["xyz"], "rpy": gb_used[s]["rpy"]})
            for s in SIDES}
-    ent[ports["center"]] = entries.center_entry(Tc, ce, infos["center_wrist"]["episode"], solved_at)
+    if use == "wrist":
+        ent[ports["center"]] = entries.center_entry(Tc, ce, infos["center_wrist"]["episode"], solved_at)
+    else:
+        ent[ports["center"]] = entries.center_handeye_entry(Tc, ch, infos["center_handeye"]["episode"], solved_at)
     with open(os.path.join(res, "camera_extrinsics.yaml"), "w") as f:
         f.write(f"# Station {cfg['station']} camera extrinsics, solved {solved_at} by WAGMI_station_calibration.\n"
                 f"# Wrist entries are gripper_base -> camera, valid only with the gripper_base_used each records.\n")
@@ -262,7 +319,7 @@ def cmd_solve(a):
     summary = {"station": cfg["station"], "solved_at": solved_at, "episodes": infos, "lenses": lenses,
                "camera_ports": ports, "gripper_base_used": gb_used, "gripper_base_default_source": defaults_src,
                "gripper_base_default": {s: entries.gripper_base_record(entries.gripper_base_T(defaults, s)) for s in SIDES},
-               "X_controller_optical": {s: X[s].tolist() for s in SIDES}, "center_T": Tc.tolist(),
+               "X_controller_optical": {s: X[s].tolist() for s in SIDES}, "center_T": Tc.tolist(), "center_method": use,
                "T_gripper_base_optical": {s: T_gb_opt[s].tolist() for s in SIDES},
                "T_controller_gripper_base": {s: gb[s].tolist() for s in SIDES}}
     dump_json(os.path.join(res, "solve.json"), summary)
@@ -277,16 +334,22 @@ def cmd_solve(a):
             overrides[f"{s}_gripper_base_joint"] = gb[s]
             xyz, rpy = entries.camera_joint(T_gb_opt[s])
             overrides[f"{s}_camera_joint"] = overlay.joint_override((xyz, rpy))
-        times = sorted(t for v in ce["sides"].values() for t in v.get("times", []))
+        # The center sheet is drawn on the center + wrist episode when there is one (the grippers are in
+        # the head camera's view there); otherwise on the head hand-eye episode.
+        if ce:
+            times = sorted(t for v in ce["sides"].values() for t in v.get("times", []))
+            sheet_ep = cw_ep
+        else:
+            times, sheet_ep = [], ch_ep
         pick = [times[int(i)] for i in np.linspace(0, len(times) - 1, min(6, len(times)))] if times else None
-        overlay.center_sheet(cw_ep, os.path.join(res, "preview_center.jpg"),
+        overlay.center_sheet(sheet_ep, os.path.join(res, "preview_center.jpg"),
                              [("as recorded", {}, None), ("NEW (this solve)", overrides, Tc)], times=pick,
                              title="preview: before applying")
-    write_report(res, cfg, summary, he, ce, he_static, cw_static)
+    write_report(res, cfg, summary, he, ce, ch, use)
     print(f"\nresults in {res}/  (report.md, camera_extrinsics.yaml, preview_*.jpg)")
 
 
-def write_report(res, cfg, s, he, ce, he_static, cw_static):
+def write_report(res, cfg, s, he, ce, ch, use):
     L = [f"# Station {cfg['station']} camera extrinsics", "", f"Solved {s['solved_at']}.", "",
          "## Episodes", "", "| | episode | WAGMI | grippers | length |", "|---|---|---|---|---|"]
     for k, i in s["episodes"].items():
@@ -325,16 +388,39 @@ def write_report(res, cfg, s, he, ce, he_static, cw_static):
         T = np.array(s["T_gripper_base_optical"][side])
         xyz, rpy = entries.camera_joint(T)
         L.append(f"- {side}: {report(T)}; URDF camera_joint xyz {np.round(xyz, 6).tolist()} rpy {np.round(rpy, 6).tolist()}")
-    L += ["", "## Center camera (center + wrist on one board)", "", "| | poses | tracker_hmd -> center | scatter median / max |", "|---|---|---|---|"]
-    for side, v in ce["sides"].items():
-        if v.get("T"):
-            L.append(f"| via {side} | {v['poses_used']} | {report(np.array(v['T']))} | {v['scatter']['median_mm']:.1f} / {v['scatter']['max_mm']:.1f} mm, {v['scatter']['median_deg']:.2f} deg |")
-    Tc = np.array(ce["T"])
-    L.append(f"| **both** | {ce['poses_used']} | **{report(Tc)}** | |")
-    sides = [np.array(v["T"]) for v in ce["sides"].values() if v.get("T")]
-    if len(sides) == 2:
-        L += ["", f"Left vs right estimate: {fmt_diff(sides[0], sides[1])}."]
-    L += [f"Vs the center numbers the episode carried: {fmt_diff(Tc, np.array(ce['recorded']))}.", "",
+    used_label = "center + wrist on one board" if use == "wrist" else "hand-eye on the headset alone"
+    L += ["", f"## Center camera (used: {used_label})"]
+    if ce:
+        L += ["", "### Center + wrist on one board", "", "| | poses | tracker_hmd -> center | scatter median / max |", "|---|---|---|---|"]
+        for side, v in ce["sides"].items():
+            if v.get("T"):
+                L.append(f"| via {side} | {v['poses_used']} | {report(np.array(v['T']))} | {v['scatter']['median_mm']:.1f} / {v['scatter']['max_mm']:.1f} mm, {v['scatter']['median_deg']:.2f} deg |")
+        L.append(f"| **both** | {ce['poses_used']} | **{report(np.array(ce['T']))}** | |")
+        sides = [np.array(v["T"]) for v in ce["sides"].values() if v.get("T")]
+        if len(sides) == 2:
+            L += ["", f"Left vs right estimate: {fmt_diff(sides[0], sides[1])}."]
+    if ch:
+        L += ["", "### Hand-eye on the headset alone", "", "| | center |", "|---|---|",
+              f"| still views used | {ch['views_used']} (of {ch['still_views']} still frames) |",
+              f"| board reprojection median / max | {ch['reproj_median_px']:.2f} / {ch['reproj_max_px']:.2f} px |",
+              f"| head turned vs mean, median / max | {ch['controller_turn_vs_mean_deg']['median']:.0f} / {ch['controller_turn_vs_mean_deg']['max']:.0f} deg |",
+              "| 5 methods vs PARK, worst | %.1f mm / %.2f deg |" % (max(v["mm"] for v in ch["methods_vs_park"].values()),
+                                                                 max(v["deg"] for v in ch["methods_vs_park"].values())),
+              f"| board stays put in the world (median / max) | {ch['board_scatter_park']['median_mm']:.1f} / {ch['board_scatter_park']['max_mm']:.1f} mm |",
+              f"| ... with the numbers the episode carried | {ch['board_scatter_recorded']['median_mm']:.1f} / {ch['board_scatter_recorded']['max_mm']:.1f} mm |",
+              f"| leave-one-out shift, max | {ch['leave_one_out']['max_mm']:.1f} mm / {ch['leave_one_out']['max_deg']:.2f} deg |",
+              "", f"tracker_hmd -> center: **{report(np.array(ch['X']))}**"]
+        L += ["", "Needs head rotation in every direction (nod, turn, tilt sideways): if the 5 methods disagree by more",
+              "than a few mm, the head did not turn enough."]
+    if ce and ch:
+        L += ["", f"Hand-eye vs center + wrist: {fmt_diff(np.array(ce['T']), np.array(ch['X']))}."]
+    Tc = np.array(s["center_T"])
+    rec = np.array(ce["recorded"]) if use == "wrist" else None
+    if rec is not None:
+        L += [f"Vs the center numbers the episode carried: {fmt_diff(Tc, rec)}."]
+    elif ch and "park_vs_recorded" in ch:
+        L += [f"Vs the center numbers the episode carried: {ch['park_vs_recorded']['mm']:.1f} mm / {ch['park_vs_recorded']['deg']:.2f} deg."]
+    L += ["",
           "## Sheets", "", "- preview_wrist.jpg: wrist cameras, as recorded vs NEW (fingers should sit on the real fingers)",
           "- preview_center.jpg: head camera, as recorded vs NEW (gripper model on the real grippers)", "",
           "Apply: `calib.py apply <this folder>` (add --dry-run first to see the change).", ""]
@@ -570,6 +656,10 @@ def main():
     q = sub.add_parser("solve")
     q.add_argument("calib_dir")
     q.add_argument("--local-wagmi", action="store_true", help="take the gripper default from the local WAGMI checkout")
+    q.add_argument("--center", choices=("auto", "wrist", "handeye"), default="auto",
+                   help="center camera method: wrist = center + wrist camera on one board (episodes/center_wrist), "
+                        "handeye = hand-eye on the headset alone (episodes/center_handeye); auto (default) = wrist "
+                        "when its episode is there, else handeye. With both episodes, both are solved and compared.")
     q.add_argument("--no-preview", action="store_true")
     q = sub.add_parser("apply")
     q.add_argument("calib_dir")

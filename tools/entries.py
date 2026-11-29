@@ -88,3 +88,21 @@ def center_entry(T, ce, episode, solved_at):
         "solved_at": solved_at,
         "source": f"center + wrist cam on one static ChArUco board, episode {episode} (WAGMI_station_calibration)",
     }
+
+
+def center_handeye_entry(T, r, episode, solved_at):
+    """Center camera solved by hand-eye on the headset alone (tools/center_handeye.py)."""
+    return {
+        "T_body_cam": _pose_fields(T),
+        "base_frame": "tracker_origin",
+        "body_frame": "tracker_hmd",
+        "camera_frame": "center_camera_optical_frame",
+        "method": "hand_eye",
+        "note": (f"Hand-eye on the headset alone: center camera on one fixed ChArUco board from "
+                 f"{r['views_used']} still head poses (PARK); no wrist camera involved."),
+        "quality": {"n_views": int(r["views_used"]), "reproj_median_px": round(float(r["reproj_median_px"]), 2),
+                    "verdict": "consistent"},
+        "role_at_capture": "center",
+        "solved_at": solved_at,
+        "source": f"head hand-eye on one static ChArUco board, episode {episode} (WAGMI_station_calibration)",
+    }
