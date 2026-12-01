@@ -1,0 +1,108 @@
+# Station 09 camera extrinsics, solved 2026-12-01T18:33:40+08:00 by WAGMI_station_calibration.
+# Wrist entries are gripper_base -> camera, valid only with the gripper_base_used each records.
+camera_extrinsics:
+  0000:05:00.3-3:
+    T_body_cam:
+      quat_xyzw:
+      - -0.541717
+      - 0.556795
+      - -0.473784
+      - 0.414791
+      rpy_urdf:
+      - -1.779538
+      - -0.051428
+      - -1.639926
+      xyz:
+      - -0.007311
+      - 0.002968
+      - 0.040482
+    base_frame: tracker_origin
+    body_frame: left_gripper_base
+    camera_frame: left_camera_optical_frame
+    gripper_base_used:
+      rpy:
+      - -2.931222
+      - 0.53992
+      - -0.994307
+      xyz:
+      - 0.046517
+      - -0.053684
+      - -0.005938
+    method: hand_eye
+    note: Hand-eye (PARK, 21 still views) gives controller -> camera; split against
+      the controller -> gripper_base in gripper_base_used, so only valid with that
+      gripper_base. Grippers L009, R009.
+    quality:
+      n_views: 21
+      reproj_median_px: 0.43
+      verdict: consistent
+    role_at_capture: left
+    solved_at: '2026-12-01T18:33:40+08:00'
+    source: left wrist cam hand-eye, episode ep_96_20261201_175929 (WAGMI_station_calibration)
+  0000:05:00.4-1:
+    T_body_cam:
+      quat_xyzw:
+      - 0.841338
+      - -0.000633
+      - 0.006473
+      - 0.54047
+      rpy_urdf:
+      - 1.999539
+      - -0.011576
+      - 0.005932
+      xyz:
+      - -0.003003
+      - 0.037947
+      - -0.106884
+    base_frame: tracker_origin
+    body_frame: tracker_hmd
+    camera_frame: center_camera_optical_frame
+    method: hand_eye
+    note: 'Hand-eye on the headset alone: center camera on one fixed ChArUco board
+      from 18 still head poses (PARK); no wrist camera involved.'
+    quality:
+      n_views: 18
+      reproj_median_px: 0.39
+      verdict: consistent
+    role_at_capture: center
+    solved_at: '2026-12-01T18:33:40+08:00'
+    source: head hand-eye on one static ChArUco board, episode ep_96_20261201_175929
+      (WAGMI_station_calibration)
+  0000:06:00.3-1:
+    T_body_cam:
+      quat_xyzw:
+      - -0.543806
+      - 0.560723
+      - -0.481191
+      - 0.397894
+      rpy_urdf:
+      - -1.793563
+      - -0.07721
+      - -1.663112
+      xyz:
+      - -0.00217
+      - 0.007835
+      - 0.046153
+    base_frame: tracker_origin
+    body_frame: right_gripper_base
+    camera_frame: right_camera_optical_frame
+    gripper_base_used:
+      rpy:
+      - 2.945243
+      - 0.477178
+      - -2.28624
+      xyz:
+      - -0.040591
+      - -0.056967
+      - 0.000796
+    method: hand_eye
+    note: Hand-eye (PARK, 15 still views) gives controller -> camera; split against
+      the controller -> gripper_base in gripper_base_used, so only valid with that
+      gripper_base. Grippers L009, R009.
+    quality:
+      n_views: 15
+      reproj_median_px: 0.35
+      verdict: consistent
+    role_at_capture: right
+    solved_at: '2026-12-01T18:33:40+08:00'
+    source: right wrist cam hand-eye, episode ep_96_20261201_175929 (WAGMI_station_calibration)
