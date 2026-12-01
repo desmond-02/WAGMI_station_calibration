@@ -1,0 +1,14 @@
+# Station facts (from the station over ssh). Camera ports: the USB port owns the role.
+station: '07'
+host: 100.126.149.55
+user: robo
+hostname: robo-b77356jf70069
+camera_ports:
+  left: 0000:05:00.3-3
+  center: 0000:05:00.4-1
+  right: 0000:06:00.3-1
+wagmi_at_init:
+  build: v2026.11.25-1
+  git: 12d7b4fd53f276664c3e1da007677a45e87994ee
+  channel: stable
+written: '2026-12-01T17:44:14+08:00'
