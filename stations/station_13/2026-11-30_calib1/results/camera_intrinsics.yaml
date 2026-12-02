@@ -1,0 +1,82 @@
+# Record: the station's ~/.wagmi/camera_intrinsics.yaml, copied from 100.83.194.79 at 2026-12-02T08:46:32+08:00
+# (file on the station last changed 2026-11-30T09:34:01+08:00). Checked equal to the lens in this
+# calibration's episode (camera_mounts.json), every camera on the same port. The station file is the original.
+
+# Station per-camera lens, written by the WAGMI lens calibration page (ChArUco, live).
+# Keyed by each camera's USB port key (the same identity camera_roles.yaml uses), NOT by role:
+# the lens follows the port. Re-calibrate after a gripper/camera swap.
+# Kannala-Brandt equidistant fisheye, valid ONLY at image_size.
+# The previous version of this file is kept next to it as camera_intrinsics_old_<time>.yaml.
+camera_intrinsics:
+  0000:05:00.3-3:
+    camera_matrix:
+    - 270.055065
+    - 0.0
+    - 317.52647
+    - 0.0
+    - 269.984673
+    - 227.625038
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.041282
+    - -0.00329091
+    - -0.00011156
+    - -0.00036017
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.242
+    role_at_capture: left
+    solved_at: '2026-11-30T09:34:01+08:00'
+    source: ChArUco live page 2026-11-30 session 20261130_092801
+  0000:05:00.4-1:
+    camera_matrix:
+    - 269.744824
+    - 0.0
+    - 324.376152
+    - 0.0
+    - 269.727548
+    - 239.227631
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.03858619
+    - -0.00912342
+    - 0.00598208
+    - -0.00267201
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.2419
+    role_at_capture: center
+    solved_at: '2026-11-30T09:34:01+08:00'
+    source: ChArUco live page 2026-11-30 session 20261130_093348
+  0000:06:00.3-1:
+    camera_matrix:
+    - 271.49458
+    - 0.0
+    - 316.284856
+    - 0.0
+    - 271.352425
+    - 225.534528
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.03693083
+    - -0.01747931
+    - 0.01673828
+    - -0.00688218
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.2331
+    role_at_capture: right
+    solved_at: '2026-11-30T09:34:01+08:00'
+    source: ChArUco live page 2026-11-30 session 20261130_093011

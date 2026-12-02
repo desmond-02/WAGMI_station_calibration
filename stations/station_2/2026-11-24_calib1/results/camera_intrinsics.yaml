@@ -1,0 +1,79 @@
+# Record: the station's ~/.wagmi/camera_intrinsics.yaml, copied from 100.110.245.49 at 2026-12-02T08:46:32+08:00
+# (file on the station last changed 2026-11-23T16:54:01+08:00). Checked equal to the lens in this
+# calibration's episode (camera_mounts.json), every camera on the same port. The station file is the original.
+
+# Station 02 per-camera lens, from ChArUco frames of station 2, 2026-11-23. Keyed by USB port.
+# Kannala-Brandt equidistant fisheye, valid only at image_size.
+camera_intrinsics:
+  0000:05:00.4-1:
+    camera_matrix:
+    - 270.76
+    - 0.0
+    - 314.24
+    - 0.0
+    - 270.62
+    - 236.48
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.0407
+    - -0.0014
+    - -0.0048
+    - 0.0017
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.489
+    role_at_capture: center
+    solved_at: '2026-11-23T16:51:10+08:00'
+    source: ChArUco lens from station 2 frames, 2026-11-23
+  0000:06:00.3-1:
+    camera_matrix:
+    - 271.09
+    - 0.0
+    - 326.43
+    - 0.0
+    - 271.02
+    - 242.6
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.0409
+    - -0.0092
+    - 0.0094
+    - -0.0052
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.491
+    role_at_capture: right
+    solved_at: '2026-11-23T16:51:10+08:00'
+    source: ChArUco lens from station 2 frames, 2026-11-23
+  0000:06:00.4-1:
+    camera_matrix:
+    - 270.15
+    - 0.0
+    - 325.89
+    - 0.0
+    - 270.09
+    - 247.07
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.0397
+    - -0.0059
+    - 0.0026
+    - -0.0014
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.5
+    role_at_capture: left
+    solved_at: '2026-11-23T16:51:10+08:00'
+    source: ChArUco lens from station 2 frames, 2026-11-23

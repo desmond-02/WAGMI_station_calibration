@@ -15,6 +15,7 @@ XACRO_IN_IMAGE = "/opt/wagmi/ws/install/share/tracker_device_description/urdf/tr
 BRINGUP_IN_IMAGE = "/opt/wagmi/ws/install/share/tracker_device_bringup/launch/bringup.launch.py"
 EXTRINSICS = "/home/robo/.wagmi/camera_extrinsics.yaml"
 GRIPPER_MOUNTS = "/home/robo/.wagmi/gripper_mounts.yaml"
+INTRINSICS = "/home/robo/.wagmi/camera_intrinsics.yaml"
 
 # Runs inside the wagmi container: every /tf_static edge, then the chains that matter.
 _LIVE_TF = r'''

@@ -28,7 +28,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tools import bag, center, center_handeye, check, entries, handeye, overlay  # noqa: E402
 from tools.geometry import diff, fmt_diff, from_xyz_quat, inv, report  # noqa: E402
-from tools.station import GRIPPER_MOUNTS, Station  # noqa: E402
+from tools.station import GRIPPER_MOUNTS, INTRINSICS, Station  # noqa: E402
 
 LOCAL_WAGMI_XACRO = "/home/robo/CodeSpace/eastworlds/WAGMI/src/tracker_device_description/urdf/tracker_hand.urdf.xacro"
 SIDES = ("left", "right")
@@ -554,6 +554,16 @@ def cmd_apply(a):
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     open(os.path.join(applied, f"{stamp}_camera_extrinsics_before.yaml"), "w").write(current)
     open(os.path.join(applied, f"{stamp}_camera_extrinsics_after.yaml"), "w").write(text)
+    # Record the lens the station has now (read only, never written here): the extrinsics are only
+    # right with this lens. Kept next to camera_extrinsics.yaml so the record is complete.
+    lens_text = st.read_file(INTRINSICS)
+    if lens_text.strip():
+        head = (f"# Record: the station's {INTRINSICS.replace('/home/robo', '~')}, copied from {cfg['host']} at "
+                f"{now_iso()} by apply.\n# The station file is the original.\n\n")
+        open(os.path.join(res, "camera_intrinsics.yaml"), "w").write(head + lens_text)
+        open(os.path.join(applied, f"{stamp}_camera_intrinsics.yaml"), "w").write(lens_text)
+    else:
+        print("  WARNING: no ~/.wagmi/camera_intrinsics.yaml on the station (fleet-default lens?)")
     backups = [st.write_extrinsics(text)]
     if own or any((cur_gm.get(sd) or {}).get("T_controller_gripper_base") for sd in SIDES):
         gtext, _ = merged_gripper_text(cur_gm_text, own, note)
