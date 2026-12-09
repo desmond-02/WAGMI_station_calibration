@@ -1,0 +1,78 @@
+# Station per-camera lens, written by the WAGMI lens calibration page (ChArUco, live).
+# Keyed by each camera's USB port key (the same identity camera_roles.yaml uses), NOT by role:
+# the lens follows the port. Re-calibrate after a gripper/camera swap.
+# Kannala-Brandt equidistant fisheye, valid ONLY at image_size.
+# The previous version of this file is kept next to it as camera_intrinsics_old_<time>.yaml.
+camera_intrinsics:
+  0000:05:00.3-3:
+    camera_matrix:
+    - 271.502772
+    - 0.0
+    - 305.589056
+    - 0.0
+    - 271.398057
+    - 255.370094
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.04238169
+    - 0.00410617
+    - -0.00908518
+    - 0.00276121
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.2418
+    role_at_capture: left
+    solved_at: '2026-12-08T16:46:09+08:00'
+    source: ChArUco live page 2026-12-08 session 20261208_164405
+  0000:05:00.4-1:
+    camera_matrix:
+    - 270.277942
+    - 0.0
+    - 311.799176
+    - 0.0
+    - 270.01579
+    - 212.722269
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.04346827
+    - 0.00333666
+    - -0.00664209
+    - 0.00163819
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.2717
+    role_at_capture: center
+    solved_at: '2026-12-07T12:51:04+08:00'
+    source: ChArUco live page 2026-12-07 session 20261207_125055
+  0000:06:00.3-1:
+    camera_matrix:
+    - 268.642377
+    - 0.0
+    - 321.249053
+    - 0.0
+    - 268.488657
+    - 239.893947
+    - 0.0
+    - 0.0
+    - 1.0
+    distortion_coefficients:
+    - -0.04600283
+    - 0.0127154
+    - -0.0192787
+    - 0.00725212
+    distortion_model: equidistant
+    image_size:
+    - 640
+    - 480
+    rms_px: 0.283
+    role_at_capture: right
+    solved_at: '2026-12-08T16:46:09+08:00'
+    source: ChArUco live page 2026-12-08 session 20261208_164553
