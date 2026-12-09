@@ -53,14 +53,19 @@ print(json.dumps({"double_parents": {k: sorted(v) for k, v in par.items() if len
 
 
 class Station:
+    """host "local": this process runs ON the station (calib.py solve --on-station), so commands run
+    here with bash instead of over ssh."""
+
     def __init__(self, host, user="robo"):
-        self.target = f"{user}@{host}"
+        self.local = host == "local"
+        self.target = "local" if self.local else f"{user}@{host}"
 
     def run(self, cmd, input=None, timeout=120, check=True):
-        p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", self.target, cmd],
-                           input=input, capture_output=True, text=True, timeout=timeout)
+        argv = ["bash", "-c", cmd] if self.local else \
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", self.target, cmd]
+        p = subprocess.run(argv, input=input, capture_output=True, text=True, timeout=timeout)
         if check and p.returncode != 0:
-            raise SystemExit(f"ssh {self.target} failed ({p.returncode}): {cmd}\n{p.stderr.strip()}")
+            raise SystemExit(f"{'bash' if self.local else 'ssh ' + self.target} failed ({p.returncode}): {cmd}\n{p.stderr.strip()}")
         return p.stdout
 
     def station_id(self):

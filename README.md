@@ -51,6 +51,39 @@ applied that day (wrist 0.0 mm / 0.00 deg; center within 1 mm, which also averag
    finished episode into `episodes/test/`; or put one there yourself and drop the flag). Seconds:
    `results/check.md` + `confirm_wrist.jpg`, `confirm_center.jpg`.
 
+**Only the grippers changed** (new left/right gripper, same headset): redo the wrist lenses on the lens
+page, restart WAGMI, record only the wrist hand-eye episode (step 2), and solve with `--center keep`:
+
+```
+python calib.py solve stations/station_N/<date>_calib1 --center keep          # center from the newest earlier calibration
+python calib.py solve stations/station_N/<date>_calib1 --center keep --center-from stations/station_N/<older>
+```
+
+The head camera's entry is copied unchanged from that earlier calibration (apply then moves it 0.0 mm). It
+is refused if the head camera's USB port changed, or if the head lens in the new episode differs from the
+lens that center was solved with: a new head lens needs a new head hand-eye recording.
+
+**Solve on the station instead of here (`remote-solve`)**: when the link to a station is slow (a tailscale
+relay moves ~0.5 MB/s; a hand-eye episode is 1.5-3 GB), solve where the episode already is:
+
+```
+python calib.py new stations/station_N --name calib1
+python calib.py remote-solve stations/station_N/<date>_calib1 --episode ep_<pc>_<date>_<time>               # center kept
+python calib.py remote-solve stations/station_N/<date>_calib1 --episode ep_... --center handeye --center-episode ep_...
+```
+
+It copies calib.py + tools/ (under 1 MB) to `~/wagmi_station_calibration` on the station, sets up a venv
+there once (requirements.txt + an ffmpeg from imageio-ffmpeg; WAGMI, its container and the system python are
+not touched), hard-links the episode out of `~/recordings` (no copy; the validator deleting the original
+after upload does not remove the link), and runs `solve --on-station` through `tools/station_run.py`:
+lowest CPU and disk priority, never started while an episode records, and **paused (SIGSTOP) while one
+records** -- on these stations any CPU taken during a recording shows up as lost camera frames. It keeps
+running if ssh drops. Only `results/` (+ the episode's small sidecars and `results/solve_on_station.log`)
+come back. Then `apply` and `check` from here as usual. The episode must still be in `~/recordings`:
+start it before the validator deletes it (it keeps the newest 10 after upload).
+Station-side space: the hard links keep each episode's bytes until `~/wagmi_station_calibration/stations/.../episodes`
+is removed.
+
 **A station whose gripper sits differently on its controller** (wrist preview: green fingers clearly off
 the real fingers, e.g. station 1's right): give it its own gripper from a fingers + jaw-tip pivot
 measurement (`wrist_mount_<side>.json`), then solve again:
@@ -67,9 +100,10 @@ First time for a station: `python calib.py init stations/station_N --host <tails
 ## Layout
 
 ```
-calib.py                 the one command (init / new / solve / apply / check)
+calib.py                 the one command (init / new / solve / remote-solve / apply / check)
 tools/                   board, bag (reading episodes), geometry, handeye, center, entries,
-                         station (ssh), check, overlay; meshes/ = gripper finger STLs from WAGMI
+                         station (ssh), check, overlay; meshes/ = gripper finger STLs from WAGMI;
+                         remote (remote-solve, this PC side), station_run.py (remote-solve, station side)
 stations/station_N/
   station.yaml           station facts (from init)
   applied.log            every apply: when, which calibration, which station backup, live check
