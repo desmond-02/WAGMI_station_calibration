@@ -9,6 +9,10 @@ or by hand-eye on the headset alone with  solve --center handeye).
   calib.py apply  stations/station_N/<calibration> [--dry-run] [--yes]
                                                                backup, write, restart, verify the live tree
   calib.py check  stations/station_N/<calibration>             test episode -> check.md + confirm sheets
+  calib.py solve  ... --center keep                             only the grippers changed: keep the earlier center
+  calib.py remote-solve stations/station_N/<calibration> --episode ep_...
+                                                               solve ON the station (paused while it records);
+                                                               only results/ come back here
 
 Lens (intrinsics) is NOT done here: save it on the station with the lens page first
 (eastworlds/wholebody_calibration). solve refuses recordings made with the fleet-default lens.
@@ -26,7 +30,7 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from tools import bag, center, center_handeye, check, entries, handeye, overlay  # noqa: E402
+from tools import bag, center, center_handeye, check, entries, handeye, overlay, remote  # noqa: E402
 from tools.geometry import diff, fmt_diff, from_xyz_quat, inv, report  # noqa: E402
 from tools.station import GRIPPER_MOUNTS, INTRINSICS, Station  # noqa: E402
 
@@ -145,11 +149,11 @@ def _detect_job(args):
     return bag.detect(ep, cam, out, stride)
 
 
-def gripper_defaults(station_cfg, use_local):
+def gripper_defaults(station_cfg, use_local, on_station=False):
     """The controller -> gripper_base (and camera) defaults of the WAGMI build the station runs."""
     if not use_local:
         try:
-            st = Station(station_cfg["host"], station_cfg.get("user", "robo"))
+            st = Station("local" if on_station else station_cfg["host"], station_cfg.get("user", "robo"))
             ver = st.version()
             return entries.xacro_defaults(st.build_xacro()), f"station build {ver.get('build')} (git {ver.get('git', '')[:7]})"
         except (SystemExit, Exception) as e:  # noqa: BLE001 - fall back loudly
@@ -162,11 +166,15 @@ def cmd_solve(a):
     cfg = load_station(station_dir_of(calib))
     ports = cfg["camera_ports"]
     he_ep = one_episode(calib, "handeye")
-    cw_ep = one_episode(calib, "center_wrist", required=False)
-    ch_ep = one_episode(calib, "center_handeye", required=False)
     # Which center method: "wrist" = center + wrist camera on one board (the original, default when its
-    # episode is there), "handeye" = hand-eye on the headset alone. "auto" keeps today's behaviour.
+    # episode is there), "handeye" = hand-eye on the headset alone, "keep" = the head camera did not change
+    # (only the grippers did): take its entry unchanged from an earlier calibration of this station.
     use = a.center
+    if use == "keep":
+        cw_ep = ch_ep = None     # a center episode in the folder is not used
+    else:
+        cw_ep = one_episode(calib, "center_wrist", required=False)
+        ch_ep = one_episode(calib, "center_handeye", required=False)
     if use == "auto":
         use = "wrist" if cw_ep else "handeye"
     if use == "wrist" and not cw_ep:
@@ -186,7 +194,13 @@ def cmd_solve(a):
         infos["center_handeye"] = bag.episode_info(ch_ep)
     for k, i in infos.items():
         print(f"  {k:14s} {i['episode']}  build {str(i.get('code_revision'))[:7]}  grippers {i['grippers']}  {i.get('duration_s')} s")
-    print(f"center camera method: {'center + wrist camera' if use == 'wrist' else 'hand-eye on the headset alone'}")
+    kept = None
+    if use == "keep":
+        kept = kept_center(calib, a.center_from, ports["center"], he_ep)
+        print(f"center camera method: kept unchanged from {kept['calibration']} (solved {kept['solved_at']}, "
+              f"{kept['method']}); the head lens in this episode is the same one")
+    else:
+        print(f"center camera method: {'center + wrist camera' if use == 'wrist' else 'hand-eye on the headset alone'}")
     # Lens: every camera used must carry its own lens, not the fleet default.
     lenses = {}
     lens_jobs = [("handeye", he_ep, SIDES)]
@@ -210,7 +224,7 @@ def cmd_solve(a):
         if abs(a_["fx"] - b_["fx"]) > 0.01 or abs(a_["cx"] - b_["cx"]) > 0.01:
             print(f"  WARNING: lens differs between {ka} and {kb} (fx {a_['fx']:.2f} vs {b_['fx']:.2f})")
 
-    defaults, defaults_src = gripper_defaults(cfg, a.local_wagmi)
+    defaults, defaults_src = gripper_defaults(cfg, a.local_wagmi, getattr(a, "on_station", False))
     print(f"gripper_base default from {defaults_src}")
 
     print("detecting the board (cached in work/):")
@@ -274,7 +288,14 @@ def cmd_solve(a):
                   f"(median), tracker_hmd -> center {report(np.array(ch['X']))}")
     if ce and ch:
         print(f"  center: hand-eye vs center + wrist: {fmt_diff(np.array(ce['T']), np.array(ch['X']))}")
-    Tc = np.array(ce["T"]) if use == "wrist" else np.array(ch["X"])
+    if use == "keep":
+        Tc = np.array(kept["T"])
+        rec_he = bag.static_chain(he_static, "center_camera_optical_frame", "tracker_hmd")
+        if rec_he is not None:
+            kept["vs_recorded"] = fmt_diff(Tc, np.array(rec_he))
+            print(f"  center kept vs the center this episode carried: {kept['vs_recorded']}")
+    else:
+        Tc = np.array(ce["T"]) if use == "wrist" else np.array(ch["X"])
     print(f"  center used ({use}): {report(Tc)}")
 
     solved_at = now_iso()
@@ -300,6 +321,8 @@ def cmd_solve(a):
            for s in SIDES}
     if use == "wrist":
         ent[ports["center"]] = entries.center_entry(Tc, ce, infos["center_wrist"]["episode"], solved_at)
+    elif use == "keep":
+        ent[ports["center"]] = kept["entry"]     # unchanged, byte for byte: apply then changes 0.0 mm there
     else:
         ent[ports["center"]] = entries.center_handeye_entry(Tc, ch, infos["center_handeye"]["episode"], solved_at)
     with open(os.path.join(res, "camera_extrinsics.yaml"), "w") as f:
@@ -320,6 +343,7 @@ def cmd_solve(a):
                "camera_ports": ports, "gripper_base_used": gb_used, "gripper_base_default_source": defaults_src,
                "gripper_base_default": {s: entries.gripper_base_record(entries.gripper_base_T(defaults, s)) for s in SIDES},
                "X_controller_optical": {s: X[s].tolist() for s in SIDES}, "center_T": Tc.tolist(), "center_method": use,
+               "center_kept_from": {k: kept[k] for k in ("calibration", "solved_at", "method", "lens", "vs_recorded") if k in kept} if kept else None,
                "T_gripper_base_optical": {s: T_gb_opt[s].tolist() for s in SIDES},
                "T_controller_gripper_base": {s: gb[s].tolist() for s in SIDES}}
     dump_json(os.path.join(res, "solve.json"), summary)
@@ -335,18 +359,57 @@ def cmd_solve(a):
             xyz, rpy = entries.camera_joint(T_gb_opt[s])
             overrides[f"{s}_camera_joint"] = overlay.joint_override((xyz, rpy))
         # The center sheet is drawn on the center + wrist episode when there is one (the grippers are in
-        # the head camera's view there); otherwise on the head hand-eye episode.
+        # the head camera's view there); otherwise on the head hand-eye episode; with a kept center, on the
+        # wrist hand-eye episode (the new grippers seen by the unchanged head camera).
         if ce:
             times = sorted(t for v in ce["sides"].values() for t in v.get("times", []))
             sheet_ep = cw_ep
         else:
-            times, sheet_ep = [], ch_ep
+            times, sheet_ep = [], ch_ep or he_ep
         pick = [times[int(i)] for i in np.linspace(0, len(times) - 1, min(6, len(times)))] if times else None
         overlay.center_sheet(sheet_ep, os.path.join(res, "preview_center.jpg"),
                              [("as recorded", {}, None), ("NEW (this solve)", overrides, Tc)], times=pick,
                              title="preview: before applying")
     write_report(res, cfg, summary, he, ce, ch, use)
     print(f"\nresults in {res}/  (report.md, camera_extrinsics.yaml, preview_*.jpg)")
+
+
+def kept_center(calib, center_from, center_port, he_ep):
+    """The center entry of an earlier calibration of this station, for a solve where only the grippers
+    changed. From --center-from, else the newest other calibration folder of the station with results.
+    Refuses when that entry belongs to another USB port, or the head lens in this episode differs from
+    the lens it was solved with (a center extrinsic is only valid with its own lens)."""
+    if center_from:
+        cands = [os.path.abspath(center_from)]
+    else:
+        sdir = station_dir_of(calib)
+        cands = sorted((d for d in glob.glob(os.path.join(sdir, "*"))
+                        if os.path.isdir(d) and os.path.abspath(d) != calib
+                        and os.path.exists(os.path.join(d, "results", "solve.json"))), reverse=True)
+        if not cands:
+            raise SystemExit(f"--center keep: no earlier calibration with results/solve.json in {sdir} (or give --center-from)")
+    prev = cands[0]
+    s = json.load(open(os.path.join(prev, "results", "solve.json")))
+    ext = (yaml.safe_load(open(os.path.join(prev, "results", "camera_extrinsics.yaml"))) or {}).get("camera_extrinsics", {})
+    if s.get("camera_ports", {}).get("center") != center_port or center_port not in ext:
+        raise SystemExit(f"--center keep: {os.path.basename(prev)} has no center entry for USB port {center_port} "
+                         f"(its center was {s.get('camera_ports', {}).get('center')}): the head camera moved port, calibrate it")
+    lens_prev = next((v for k, v in s.get("lenses", {}).items() if k.endswith("/center")), None)
+    if lens_prev is None and s.get("center_kept_from"):
+        lens_prev = s["center_kept_from"].get("lens")
+    K, D, src = bag.lens(he_ep, "center")
+    now = {"fx": float(K[0, 0]), "fy": float(K[1, 1]), "cx": float(K[0, 2]), "cy": float(K[1, 2]), "D": [float(v) for v in D]}
+    if lens_prev is None:
+        raise SystemExit(f"--center keep: {os.path.basename(prev)} does not record the head lens it was solved with")
+    worst = max(abs(now[k] - lens_prev[k]) for k in ("fx", "fy", "cx", "cy"))
+    worst_d = max(abs(x - y) for x, y in zip(now["D"], lens_prev["D"]))
+    if worst > 0.01 or worst_d > 1e-6:
+        raise SystemExit(f"--center keep: the head lens changed since {os.path.basename(prev)} (fx {lens_prev['fx']:.2f} -> "
+                         f"{now['fx']:.2f}, cx {lens_prev['cx']:.2f} -> {now['cx']:.2f}): the center must be solved again "
+                         "with the new lens (record a head hand-eye episode)")
+    return {"calibration": os.path.basename(prev), "solved_at": s.get("solved_at"),
+            "method": (s.get("center_kept_from") or {}).get("method") or s.get("center_method"),
+            "T": s["center_T"], "entry": ext[center_port], "lens": dict(now, **{"from": src})}
 
 
 def write_report(res, cfg, s, he, ce, ch, use):
@@ -388,8 +451,16 @@ def write_report(res, cfg, s, he, ce, ch, use):
         T = np.array(s["T_gripper_base_optical"][side])
         xyz, rpy = entries.camera_joint(T)
         L.append(f"- {side}: {report(T)}; URDF camera_joint xyz {np.round(xyz, 6).tolist()} rpy {np.round(rpy, 6).tolist()}")
-    used_label = "center + wrist on one board" if use == "wrist" else "hand-eye on the headset alone"
+    used_label = {"wrist": "center + wrist on one board", "keep": "kept unchanged"}.get(use, "hand-eye on the headset alone")
     L += ["", f"## Center camera (used: {used_label})"]
+    if use == "keep":
+        k = s["center_kept_from"]
+        L += ["", f"Only the grippers changed, so the head camera's entry is taken **unchanged** from `{k['calibration']}` "
+                  f"(solved {k['solved_at']}, {k['method']}). Checked: same USB port, same head lens in this episode "
+                  f"(fx {k['lens']['fx']:.2f} cx {k['lens']['cx']:.2f} cy {k['lens']['cy']:.2f}).", "",
+              f"tracker_hmd -> center: **{report(np.array(s['center_T']))}**"]
+        if k.get("vs_recorded"):
+            L += ["", f"Vs the center this episode carried (what the station runs now): {k['vs_recorded']}."]
     if ce:
         L += ["", "### Center + wrist on one board", "", "| | poses | tracker_hmd -> center | scatter median / max |", "|---|---|---|---|"]
         for side, v in ce["sides"].items():
@@ -666,10 +737,23 @@ def main():
     q = sub.add_parser("solve")
     q.add_argument("calib_dir")
     q.add_argument("--local-wagmi", action="store_true", help="take the gripper default from the local WAGMI checkout")
-    q.add_argument("--center", choices=("auto", "wrist", "handeye"), default="auto",
+    q.add_argument("--center", choices=("auto", "wrist", "handeye", "keep"), default="auto",
                    help="center camera method: wrist = center + wrist camera on one board (episodes/center_wrist), "
                         "handeye = hand-eye on the headset alone (episodes/center_handeye); auto (default) = wrist "
-                        "when its episode is there, else handeye. With both episodes, both are solved and compared.")
+                        "when its episode is there, else handeye. With both episodes, both are solved and compared. "
+                        "keep = only the grippers changed: the center entry of an earlier calibration of this station, "
+                        "unchanged (refused if the head lens or its USB port changed since)")
+    q.add_argument("--center-from", help="with --center keep: the calibration folder to keep the center from "
+                                         "(default: the newest other one of this station with results)")
+    q.add_argument("--on-station", action="store_true", help="this process runs on the station itself (remote-solve)")
+    q.add_argument("--no-preview", action="store_true")
+    q = sub.add_parser("remote-solve", help="solve ON the station from its own recordings; only results/ come back")
+    q.add_argument("calib_dir")
+    q.add_argument("--episode", required=True, help="the hand-eye episode, by name, in the station's ~/recordings")
+    q.add_argument("--center", choices=("keep", "handeye"), default="keep",
+                   help="keep (default): the center of an earlier calibration; handeye: solve it from --center-episode")
+    q.add_argument("--center-from", help="with --center keep: the local calibration folder to keep the center from")
+    q.add_argument("--center-episode", help="with --center handeye: the head hand-eye episode in ~/recordings")
     q.add_argument("--no-preview", action="store_true")
     q = sub.add_parser("apply")
     q.add_argument("calib_dir")
@@ -682,7 +766,7 @@ def main():
     q.add_argument("--no-sheets", action="store_true")
     a = p.parse_args()
     {"init": cmd_init, "new": cmd_new, "gripper": cmd_gripper, "solve": cmd_solve, "apply": cmd_apply,
-     "check": cmd_check}[a.cmd](a)
+     "check": cmd_check, "remote-solve": remote.cmd_remote_solve}[a.cmd](a)
 
 
 if __name__ == "__main__":
