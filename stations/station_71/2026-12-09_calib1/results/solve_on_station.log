@@ -1,0 +1,18 @@
+[station_run 10:40:41] starting: 19 /home/robo/wagmi_station_calibration/.venv/bin/python -u calib.py solve /home/robo/wagmi_station_calibration/stations/station_71/2026-12-09_calib1 --on-station --center keep --center-from /home/robo/wagmi_station_calibration/stations/station_71/2026-12-08_calib1
+episodes:
+  handeye        ep_66_20261209_103054  build 12d7b4f  grippers ['L071', 'R071']  191.378 s
+center camera method: kept unchanged from 2026-12-08_calib1 (solved 2026-12-08T18:44:02+08:00, handeye); the head lens in this episode is the same one
+gripper_base default from station build v2026.11.25-1 (git 12d7b4f)
+detecting the board (cached in work/):
+  right: 18937 frames, board in 2225 (every 4th frame checked); lens from camera_mounts.json (solved_at 2026-12-09T10:29:46+08:00)
+  left: 18937 frames, board in 2249 (every 4th frame checked); lens from camera_mounts.json (solved_at 2026-12-08T16:46:09+08:00)
+  left hand-eye: 20 views, controller -> camera xyz(mm)=[37.4, -24.8, -36.0] rotvec(deg)=[110.08, 21.83, 33.11]
+  right hand-eye: 19 views, controller -> camera xyz(mm)=[-38.7, -30.2, -32.7] rotvec(deg)=[106.51, -21.41, -32.74]
+  center kept vs the center this episode carried: 0.0 mm / 0.00 deg
+  center used (keep): xyz(mm)=[0.1, 40.2, -107.4] rotvec(deg)=[118.30, 0.33, 0.44]
+  left gripper_base: WAGMI default (station build v2026.11.25-1 (git 12d7b4f))
+  right gripper_base: WAGMI default (station build v2026.11.25-1 (git 12d7b4f))
+preview sheets:
+
+results in /home/robo/wagmi_station_calibration/stations/station_71/2026-12-09_calib1/results/  (report.md, camera_extrinsics.yaml, preview_*.jpg)
+[station_run 10:45:21] solve finished, return code 0
